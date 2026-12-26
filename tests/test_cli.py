@@ -1,4 +1,3 @@
-import glob
 import os
 import re
 import subprocess
@@ -19,18 +18,19 @@ def main_with(*arguments):
 
 class GuidedTest(DriveTest):
     def test_send_and_open_in_both_languages(self):
-        for language, sent, password_file, catalog in (
-                ("it", "Da inviare", "PASSWORD di Da inviare.txt", "CATALOGO.html"),
-                ("en", "To send", "PASSWORD for To send.txt", "CATALOG.html")):
+        for language, sent, password_file, catalog, photo_page in (
+                ("it", "Da inviare", "PASSWORD di Da inviare.txt", "CATALOGO.html", "FOTO.html"),
+                ("en", "To send", "PASSWORD for To send.txt", "CATALOG.html", "PHOTOS.html")):
             with self.subTest(language), drive_letter(self.ssd, "XYWV") as letter:
                 target, opened = self.folder("send_" + language), self.folder("open_" + language)
                 out = run(main_with("--recover", "--lang", language),
-                          ["C", letter[0], "2", letter + r"\inside", target, "abc", "", "zero", "50", "n"], [letter])
+                          ["7", "1", "2", letter + r"\inside", target, "abc", "", "zero", "50", "", "n"], [letter])
                 password = re.search(r"PASSWORD  +(\S+)", out).group(1)
                 with open(os.path.join(target, password_file), encoding="utf-8") as f:
                     self.assertIn(password, f.read())
                 number = str(i18n.LANGUAGES.index(language) + 1)
-                run(main_with(), [number, "2", self.tmp, os.path.join(target, sent), "nope", password, opened])
+                run(main_with(), [number, "2", self.tmp, os.path.join(target, sent), "nope", password, opened, ""])
+                self.assertIn("granny.jpg", page(opened, photo_page)[0])
                 _, data = page(opened, catalog)
                 self.assertEqual({row[4] for row in data["files"]}, {"c"})
                 stored = [row for row in data["files"] if len(row) < 8]  # rows with a link are exact copies
@@ -40,28 +40,34 @@ class GuidedTest(DriveTest):
         before = fingerprints(self.ssd)
         with drive_letter(self.ssd, "UTSR") as letter:
             target = self.folder("some")
-            out = run(main_with("--recover", "--lang", "en"), [letter[0], "1", target, "1,3"], [letter])
+            out = run(main_with("--recover", "--lang", "en"), ["1", "1", target, "1,3"], [letter])
         self.assertIn("olduser", out)  # the drive list shows whose Windows it is
         self.assertEqual(set(os.listdir(os.path.join(target, "files"))), {"Photos", "Documents"})
         self.assertEqual(fingerprints(self.ssd), before)
 
     def test_no_drive_and_locked_drive(self):
-        self.assertIn("Connect the old drive", run(main_with("--recover", "--lang", "en"), [], []))
+        self.assertIn("Disk Management", run(main_with("--recover", "--lang", "en"), ["", "n"], []))
         locked = {"letter": "Q:", "ok": False, "system": False, "users": [], "name": "", "usage": None,
-                  "fs": "", "removable": False}
-
-        def give_up():
-            raise KeyboardInterrupt
-        with mock.patch.object(cli, "drives", lambda: [locked]):
-            real = cli.drives
-            with mock.patch("tests.support.cli.drives", real):
-                out = run(main_with("--recover", "--lang", "en"), ["Q", give_up], ["Q:"])
+                  "fs": "", "removable": False, "disk": 7, "model": "Old SSD"}
+        with mock.patch.object(cli.drives, "partitions", lambda: [locked]):
+            out = run(main_with("--recover", "--lang", "en"), ["1", "", "s"], ["Q:"])
+        self.assertIn("Old SSD", out)
         self.assertIn("BitLocker recovery key", out)
+        self.assertIn("Nothing on this disk can be read", out)
+
+    def test_photo_report_alone(self):
+        folder, empty = os.path.join(self.ssd, r"Users\olduser\Pictures"), self.folder("no_photos")
+        self.addCleanup(lambda: [os.remove(os.path.join(folder, n)) for n in ("PHOTOS.html", ".yna-photos.json")])
+        out = run(main_with(), ["2", "3", empty, folder])
+        self.assertIn("There are no photos", out)
+        self.assertIn("with a place", out)
+        _, data = page(folder, "PHOTOS.html")
+        self.assertEqual([p["place"]["name"] for p in data["photos"] if p["place"]], ["Bologna"])
 
     def test_too_big_asks_again(self):
         with drive_letter(self.ssd, "PONM") as letter, \
                 mock.patch.object(packages, "free_space", lambda _: packages.RESERVE + 10):
-            out = run(main_with("--recover", "--lang", "en"), [letter[0], "1", self.folder("big"), "", "n"], [letter])
+            out = run(main_with("--recover", "--lang", "en"), ["1", "1", self.folder("big"), "", "n"], [letter])
         self.assertIn("larger drive", out)
 
 
@@ -75,17 +81,26 @@ class ExecutableTest(DriveTest):
     def test_whole_trip(self):
         before = fingerprints(self.ssd)
         with drive_letter(self.ssd, "KJIH") as letter:
-            out = self.execute([letter[0], "2", self.folder("exe"), "", "70", "n"], "--recover", "--lang", "en")
+            # Real PCs have other disks: find ours in the numbered list.
+            menu = self.execute([], "--recover", "--lang", "en")
+            number = re.search(r"\[(\d+)\](?:(?!\[\d+\]).)*?" + letter, menu, re.S).group(1)
+            out = self.execute([number, "2", self.folder("exe"), "", "70", "", "n"], "--recover", "--lang", "en")
             packed = os.path.join(self.tmp, "exe", "To send")
             self.assertEqual(sorted(os.listdir(packed)), ["Package 00.zip", "Package 01.zip"], out)
+            self.assertIn("All packages are intact", out)
             password = re.search(r"PASSWORD  +(\S+)", out).group(1)
-            out = self.execute(["2", "2", packed, password, self.folder("exe_open")])
-        self.assertTrue(glob.glob(os.path.join(self.tmp, "exe_open", "CATALOG.html")), out)
-        _, data = page(os.path.join(self.tmp, "exe_open"), "CATALOG.html")
-        self.assertEqual({row[4] for row in data["files"]}, {"c"})
+        opened = self.folder("exe_open")
+        out = self.execute(["2", "2", packed, password, opened, ""])
+        _, data = page(opened, "CATALOG.html")
+        self.assertEqual({row[4] for row in data["files"]}, {"c"}, out)
         stored = [row for row in data["files"] if len(row) < 8]
-        self.assertEqual(len(recovered(os.path.join(self.tmp, "exe_open"))), len(stored) + 1)
+        self.assertEqual(len(recovered(opened)), len(stored) + 1)
         self.assertEqual(fingerprints(self.ssd), before)
+        _, data = page(opened, "PHOTOS.html")
+        trip = next(p for p in data["photos"] if p["file"].endswith("trip.jpg"))
+        self.assertEqual((trip["place"]["name"], trip["date"]), ("Bologna", "2019-08-10 17:45"), out)
+        if "text recognition is missing" not in out:
+            self.assertIn("PIZZERIA", trip["text"])
 
 
 if __name__ == "__main__":

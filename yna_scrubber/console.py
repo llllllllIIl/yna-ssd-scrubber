@@ -47,6 +47,15 @@ def setup():
     if kernel.GetConsoleMode(handle, ctypes.byref(mode)):
         fancy = bool(kernel.SetConsoleMode(handle, mode.value | 4))  # understand escape codes
     kernel.SetConsoleTitleW(APP_NAME)
+    # A click in the window would otherwise select text and freeze the program.
+    keyboard = ctypes.c_void_p(kernel.GetStdHandle(-10))
+    if kernel.GetConsoleMode(keyboard, ctypes.byref(mode)):
+        kernel.SetConsoleMode(keyboard, mode.value & ~0x40 | 0x80)
+
+
+def keep_awake(active=True):
+    """Stop the PC from going to sleep during a long copy."""
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if active else 0x80000000)
 
 
 def paint(colour, text):
@@ -150,10 +159,18 @@ def menu(question, options, default=None):
 
 
 class Progress:
-    """One line that redraws itself; silent when the output is not a console."""
+    """One line that redraws itself, with the time left; silent when not a console."""
 
     def __init__(self):
         self.last = 0
+        self.start = time.time()
+
+    def _time_left(self, fraction):
+        elapsed = time.time() - self.start
+        if elapsed < 8 or fraction < 0.01:
+            return ""
+        minutes = elapsed * (1 - fraction) / fraction / 60
+        return "  " + (t("left_hours", minutes / 60) if minutes >= 90 else t("left_minutes", max(1, round(minutes))))
 
     def update(self, text, fraction=None):
         if not fancy or time.time() - self.last < 0.1:
@@ -162,6 +179,7 @@ class Progress:
         bar = ""
         if fraction is not None:
             full = int(30 * min(1, fraction))
+            text += self._time_left(min(1, fraction))
             bar = GREEN + "█" * full + DIM + "░" * (30 - full) + RESET + " %3d%%  " % (100 * min(1, fraction))
         sys.stdout.write("\r    " + bar + text + "\x1b[K")
         sys.stdout.flush()

@@ -11,7 +11,7 @@ import sqlite3
 import struct
 import tempfile
 
-from .paths import is_dir, is_file, list_dir, log_error, long, read_file, read_text, walk_files
+from .paths import below, copy_plain, is_dir, is_file, list_dir, log_error, read_file, read_text, walk_files
 
 CHROMIUM = [
     ("Chrome", r"AppData\Local\Google\Chrome\User Data"),
@@ -36,7 +36,7 @@ def query(path, sql):
         copy = os.path.join(tmp, "db")
         for suffix in ("", "-wal", "-journal"):
             if is_file(path + suffix):
-                shutil.copyfile(long(path + suffix), copy + suffix)
+                copy_plain(path + suffix, copy + suffix)
         db = sqlite3.connect(copy)
         db.text_factory = lambda b: b.decode("utf-8", "replace")
         try:
@@ -250,8 +250,8 @@ class BrowserData:
             if path.lower().endswith(".url"):
                 url = re.search(r"^URL=(\S+)", read_text(path), re.M)
                 if url:
-                    folder = os.path.relpath(os.path.dirname(path), base)
-                    found.append(["" if folder == "." else folder, os.path.basename(path)[:-4], url.group(1)])
+                    folder = below(os.path.dirname(path), base)
+                    found.append([folder, os.path.basename(path)[:-4], url.group(1)])
         if found:
             source = self._source("Internet Explorer (%s)" % user)
             self.bookmarks += [[source] + row for row in found]

@@ -1,4 +1,4 @@
-"""Write the catalogue, the program list, importable bookmarks and the log."""
+"""Write the catalogue, the program list, importable bookmarks and the log as files."""
 import html
 import json
 import os
@@ -23,7 +23,7 @@ def _for_script(data):
     return text.replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
 
 
-def _page(template, title, data):
+def render_page(template, title, data):
     data = dict(data, t=page_strings(), locale={"it": "it-IT", "en": "en-GB"}[language()],
                 catalog=t("file_catalog"), programs=t("file_programs"), log=t("file_log"),
                 created=datetime.now().strftime("%Y-%m-%d %H:%M"))
@@ -38,7 +38,8 @@ def _page(template, title, data):
 def _file_rows(scanner):
     for e in scanner.entries:
         row = [CATEGORIES.index(e.category), e.rel.replace("\\", "/"), e.size, e.mtime, e.status, int(e.is_folder)]
-        if os.path.join(scanner.root, e.rel) != e.src:  # recycle bin: shown name and real name differ
+        # Recycle bin and several partitions: the name shown is not where the file is.
+        if len(scanner.roots) > 1 or os.path.join(scanner.root, e.rel) != e.src:
             row.append(e.src.replace("\\", "/"))
         if e.same_as and e.status == COPIED:  # link to the identical file that was kept
             row = row[:6] + [None, e.same_as.target.replace("\\", "/")]
@@ -61,16 +62,16 @@ def _bookmark_file(browsers):
 
 
 def write_report(folder, scanner, browsers, notes, programs):
-    write_text(os.path.join(folder, t("file_catalog")), _page("catalog.html", t("p_catalog"), {
-        "root": scanner.root.replace("\\", "/"), "windows": programs["windows"],
+    write_text(os.path.join(folder, t("file_catalog")), render_page("catalog.html", t("p_catalog"), {
+        "root": ", ".join(scanner.roots).replace("\\", "/"), "windows": programs["windows"],
         "users": [name for name, _ in scanner.users], "categories": [t("cat_" + c) for c in CATEGORIES],
         "files": list(_file_rows(scanner)), "browsers": browsers.as_dict(), "notes": notes,
         "errors": len(errors)}))
-    write_text(os.path.join(folder, t("file_programs")), _page("programs.html", t("p_programs"), dict(
+    write_text(os.path.join(folder, t("file_programs")), render_page("programs.html", t("p_programs"), dict(
         programs, installers=[[rel.replace("\\", "/"), size, date] for rel, size, date in scanner.installers])))
     if browsers.bookmarks:
         write_text(os.path.join(folder, t("file_bookmarks")), _bookmark_file(browsers))
     write_text(os.path.join(folder, t("file_log")), "\n".join([
-        t("log_title", datetime.now().strftime("%Y-%m-%d %H:%M"), scanner.root), "",
+        t("log_title", datetime.now().strftime("%Y-%m-%d %H:%M"), ", ".join(scanner.roots)), "",
         t("log_errors", len(errors)), *errors, "", t("log_skipped"), *scanner.skipped, "",
         t("log_ignored", scanner.ignored), ""]))

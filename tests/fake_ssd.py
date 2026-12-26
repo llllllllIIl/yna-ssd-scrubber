@@ -23,6 +23,41 @@ def png(r, g, b, n=64):
             + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
+def exif(latitude, longitude, when, maker="Samsung", model="SM-G960F", order="<"):
+    """The block a phone writes: date, camera and position."""
+    def directory(entries, start):
+        head, tail = struct.pack(order + "H", len(entries)), b""
+        for tag, kind, count, data in entries:
+            if len(data) > 4:
+                where = start + 6 + 12 * len(entries) + len(tail)
+                tail, data = tail + data, struct.pack(order + "I", where)
+            head += struct.pack(order + "HHI", tag, kind, count) + data.ljust(4, b"\0")
+        return head + b"\0\0\0\0" + tail
+
+    def text(tag, value):
+        return tag, 2, len(value) + 1, value.encode() + b"\0"
+
+    def degrees(tag, value):
+        seconds = round(abs(value) * 360000)
+        return tag, 5, 3, struct.pack(order + "6I", seconds // 360000, 1, seconds // 6000 % 60, 1, seconds % 6000, 100)
+
+    def main(details, position):
+        return directory([text(0x10F, maker), text(0x110, model), (0x8769, 4, 1, struct.pack(order + "I", details)),
+                          (0x8825, 4, 1, struct.pack(order + "I", position))], 8)
+    details_at = 8 + len(main(0, 0))
+    details = directory([text(0x9003, when)], details_at)
+    position = directory([text(1, "N" if latitude >= 0 else "S"), degrees(2, latitude),
+                          text(3, "E" if longitude >= 0 else "W"), degrees(4, longitude)], details_at + len(details))
+    return ((b"II*\0" if order == "<" else b"MM\0*") + struct.pack(order + "I", 8)
+            + main(details_at, details_at + len(details)) + details + position)
+
+
+def jpeg_with(block, picture):
+    """Insert an EXIF block at the start of a JPEG."""
+    block = b"Exif\0\0" + block
+    return picture[:2] + b"\xff\xe1" + struct.pack(">H", len(block) + 2) + block + picture[2:]
+
+
 def snss_page(command, tab, index, url, title):
     raw = url.encode()
     body = struct.pack("<iii", tab, index, len(raw)) + raw.ljust((len(raw) + 3) // 4 * 4, b"\0")
@@ -101,6 +136,8 @@ def build(root):
     for i in range(PHOTOS):
         put(r"Pictures\Holidays\photo %03d.png" % i, png(i * 3, 120, 90), 2018 + i % 4)
     put("Pictures\\però #1 & 100% 'sì' 日本 😀.png", png(200, 40, 40), 2021)
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "sign.jpg"), "rb") as f:
+        put(r"Pictures\trip.jpg", jpeg_with(exif(44.4949, 11.3426, "2019:08:10 17:45:00"), f.read()))
     put(DEEP + r"\at the bottom.jpg", png(1, 200, 1))
     for rel in (r"Pictures\IMG_0001.HEIC", r"Videos\sea.mp4", r"Music\song.mp3", r"Documents\thesis.docx",
                 r"Documents\Outlook Files\mail.pst", r"Documents\vault.kdbx", r".ssh\id_rsa",
@@ -109,6 +146,10 @@ def build(root):
                 r"AppData\Roaming\.minecraft\saves\World\region\r.0.0.mca"):
         put(rel)
     put(r"Documents\empty.txt", b"")
+    # mail is recovered, the password store next to it is not
+    mail = r"AppData\Roaming\Thunderbird\Profiles\x.default"
+    for rel in (mail + r"\Mail\Inbox", mail + r"\key4.db", mail + r"\logins.json", r"Desktop\old profile\Login Data"):
+        put(rel)
     # things that must be left out
     for rel in (r"Desktop\Chrome.lnk", r"Desktop\desktop.ini", r"Desktop\site\node_modules\a\index.js",
                 r"AppData\Local\Temp\rubbish.jpg"):
@@ -121,6 +162,11 @@ def build(root):
     put(r"Windows.old\Users\older\Pictures\ancient.png", png(120, 0, 120), 2014, base=root)
     put(r"Program Files (x86)\Steam\steamapps\appmanifest_400.acf",
         b'"AppState"\n{\n"appid" "400"\n"name"\t\t"Portal"\n}', base=root)
+    put(r"Work\code\main.py", base=root)          # a project outside the user profile
+    put(r"Tools\editor\core.dll", base=root)     # an installed program: its data is left out
+    put(r"Tools\editor\data\cache.pak", base=root)
+    put(r"Games\steamapps\common\intro.mp4", base=root)
+    put(r"Documents\ends with a dot.\aux.txt", b"names Windows itself refuses")
     # a junction to the PC in use today: it must never be followed
     today = root + "_todays_pc"
     os.makedirs(today, exist_ok=True)

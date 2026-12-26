@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}} - YNA SSD Scrubber</title>
+<style>
+/*STYLE*/
+.map{position:relative;border:1px solid var(--line);margin-bottom:24px;height:clamp(240px,42vw,460px);overflow:hidden}
+.map canvas{position:absolute;inset:0;width:100%;height:100%}
+.map button{position:absolute;transform:translate(-50%,-50%);width:16px;height:16px;padding:0;border:2px solid var(--black);background:var(--green);border-radius:50%}
+.map button:hover,.map button:focus-visible,.map button[aria-pressed=true]{background:var(--text);z-index:2}
+.map button span{position:absolute;left:18px;top:-6px;white-space:nowrap;color:var(--text);background:var(--black);padding:0 5px;font-size:12px;line-height:20px;pointer-events:none}
+.map button.left span{left:auto;right:18px}
+.map button.quiet span{display:none}
+.map button.quiet:hover span,.map button.quiet:focus-visible span,.map button[aria-pressed=true] span{display:block}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:18px}
+.bar input{flex:1 1 260px;min-width:0}
+.bar select{max-width:100%}
+.photo{display:grid;grid-template-columns:300px minmax(0,1fr);gap:20px;padding:16px 0;border-top:1px solid var(--line)}
+.frame{display:grid;place-items:center;height:210px;background:var(--panel);color:var(--dim);overflow:hidden;text-decoration:none}
+.frame img{width:100%;height:100%;object-fit:contain;display:block}
+.photo h2{margin:0;font-size:15px;overflow-wrap:anywhere}
+.said{white-space:pre-wrap;color:var(--green);max-height:9.4em;overflow:auto}
+.pages{display:flex;gap:12px;align-items:center;margin-top:20px;flex-wrap:wrap}
+@media (max-width:760px){.page{padding:18px 14px 50px}.photo{grid-template-columns:minmax(0,1fr);gap:10px}}
+</style>
+</head>
+<body>
+<div class="page">
+<header class="head">
+<pre class="banner" role="img" aria-label="YNA SSD Scrubber">{{BANNER}}</pre>
+<div><h1>{{TITLE}}</h1><dl class="facts" id="facts"></dl></div>
+</header>
+<div class="map" id="map" hidden></div>
+<div class="bar" id="bar"></div>
+<main id="main"></main>
+<div class="pages" id="pages"></div>
+<p class="under" id="credit"></p>
+</div>
+<script>
+const D = /*DATA*/null, T = D.t;
+const $ = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const at = id => document.getElementById(id);
+const fill = (text, ...values) => values.reduce((s, v) => s.replace('%s', () => v), text);
+const num = n => n.toLocaleString(D.locale);
+const nameOf = p => p.file.slice(p.file.lastIndexOf('/') + 1);
+const folderOf = p => p.file.slice(0, Math.max(0, p.file.lastIndexOf('/')));
+const country = (() => { let names; try { names = new Intl.DisplayNames([D.locale], {type: 'region'}); } catch { /* old browser: show the code */ }
+  return code => { try { return names ? names.of(code) : code; } catch { return code; } }; })();
+const when = p => { if (!p.date) return ''; const [y, m, d] = p.date.split(' ')[0].split('-').map(Number), time = p.date.split(' ')[1];
+  const text = new Date(y, m - 1, d).toLocaleDateString(D.locale) + (time ? ' ' + time : ''); return p.guess ? fill(T.probably, text) : text; };
+const keyOf = p => p.place ? [p.place.country, p.place.region, p.place.name].join('|') : '';
+const label = k => { const [code, region, name] = k.split('|'); return [name, region === name ? '' : region, country(code)].filter(Boolean).join(', '); };
+
+D.photos.forEach(p => { p.key = keyOf(p); p.words = [p.file, p.camera, p.text, p.towns.join(' '), p.key && label(p.key), p.date].join(' ').toLowerCase(); });
+const located = D.photos.filter(p => p.lat !== null), counts = new Map();
+D.photos.forEach(p => { if (p.key) counts.set(p.key, (counts.get(p.key) || 0) + 1); });
+const facts = [[T.photos_count, num(D.photos.length)], [T.with_place, num(D.photos.filter(p => p.place).length)],
+  [T.with_text, num(D.photos.filter(p => p.text).length)], [T.created, D.created],
+  ['', D.has_catalog ? $('a', {href: D.catalog, textContent: T.to_catalog}) : '']];
+at('facts').append(...facts.filter(f => f[1]).flatMap(([k, v]) => [$('dt', {}, k), $('dd', {}, v)]));
+at('credit').textContent = located.length ? T.credit : '';
+
+const search = $('input', {type: 'search', placeholder: T.search_photos}), where = $('select'), count = $('span', {className: 'dim'});
+search.setAttribute('aria-label', T.search_photos); where.setAttribute('aria-label', T.places);
+where.append(new Option(T.all, ''), new Option(T.only_text, '*text'));
+if (counts.size) {
+  const group = $('optgroup', {label: T.places});
+  group.append(...[...counts].sort((a, b) => b[1] - a[1]).map(([k, n]) => new Option(label(k) + ' (' + num(n) + ')', k)));
+  where.append(group, new Option(T.no_place, '*none'));
+}
+at('bar').append(search, where, count);
+
+function entry(p) {
+  const url = p.file.split('/').map(encodeURIComponent).join('/'), ext = (nameOf(p).match(/\.([^.]+)$/) || [, T.file])[1].toLowerCase();
+  const frame = $('a', {className: 'frame', href: url, target: '_blank', title: nameOf(p)});
+  const img = $('img', {loading: 'lazy', alt: nameOf(p), src: url});
+  img.onerror = () => { frame.textContent = ext; };
+  frame.append(img);
+  const place = [];
+  if (p.lat !== null) {
+    if (p.place) place.push(p.place.km > 3 ? fill(T.near, label(p.key), num(p.place.km)) : label(p.key));
+    else place.push(num(p.lat) + ', ' + num(p.lon));
+    place.push(' ', $('a', {href: 'https://www.openstreetmap.org/?mlat=' + p.lat + '&mlon=' + p.lon + '#map=16/' + p.lat + '/' + p.lon, target: '_blank', rel: 'noreferrer', textContent: T.map}));
+  }
+  const rows = [[T.taken, [when(p)]], [T.place, place], [T.camera, [p.camera]], [T.in_folder, [folderOf(p)]],
+    [T.text, p.text ? [$('div', {className: 'said', textContent: p.text})] : []], [T.names, [p.towns.join(', ')]]];
+  return $('article', {className: 'photo'}, frame, $('div', {}, $('h2', {textContent: nameOf(p)}),
+    $('dl', {className: 'facts'}, ...rows.filter(r => r[1].some(Boolean)).flatMap(([k, v]) => [$('dt', {}, k), $('dd', {}, ...v)]))));
+}
+
+const PER = 40;
+let page = 0, found = [], timer;
+function draw() {
+  const last = Math.max(1, Math.ceil(found.length / PER));
+  at('main').replaceChildren(...(found.length ? found.slice(page * PER, (page + 1) * PER).map(entry) : [$('p', {className: 'empty', textContent: T.no_photo})]));
+  count.textContent = num(found.length) + ' ' + T.photos_count;
+  const go = step => () => { page += step; draw(); at('bar').scrollIntoView(); };
+  at('pages').replaceChildren(...(last > 1 ? [$('button', {textContent: T.previous, disabled: !page, onclick: go(-1)}),
+    $('span', {textContent: fill(T.page, num(page + 1), num(last))}), $('button', {textContent: T.next, disabled: page >= last - 1, onclick: go(1)})] : []));
+}
+function update() {
+  const words = search.value.toLowerCase().split(/\s+/).filter(Boolean), v = where.value;
+  found = D.photos.filter(p => (!v || (v === '*text' ? p.text : v === '*none' ? !p.key : p.key === v)) && words.every(w => p.words.includes(w)));
+  document.querySelectorAll('#map button').forEach(b => b.setAttribute('aria-pressed', b.dataset.key === v));
+  page = 0; draw();
+}
+search.oninput = () => { clearTimeout(timer); timer = setTimeout(update, 180); };
+where.onchange = update;
+
+// Offline map: every dot is a town, so coasts and valleys appear by themselves.
+function chart() {
+  const box = at('map'), w = box.clientWidth, h = box.clientHeight, ratio = devicePixelRatio || 1;
+  const lats = located.map(p => p.lat), lons = located.map(p => p.lon), min = a => a.reduce((x, y) => Math.min(x, y)), max = a => a.reduce((x, y) => Math.max(x, y));
+  const midLat = (min(lats) + max(lats)) / 2, midLon = (min(lons) + max(lons)) / 2, squeeze = Math.max(.2, Math.cos(midLat * Math.PI / 180));
+  const scale = Math.min((h - 70) / Math.max(1.2, max(lats) - min(lats)), (w - 160) / Math.max(1.6, (max(lons) - min(lons)) * squeeze));
+  const xy = (lat, lon) => [w / 2 + (lon - midLon) * squeeze * scale, h / 2 - (lat - midLat) * scale];
+  const canvas = $('canvas', {width: w * ratio, height: h * ratio}), pen = canvas.getContext('2d');
+  pen.scale(ratio, ratio); pen.fillStyle = '#1c7a40';
+  D.dots.forEach(d => { const [x, y] = xy(...d); pen.fillRect(x - .8, y - .8, 1.6, 1.6); });
+  const seen = new Map();
+  located.forEach(p => { if (p.key && !seen.has(p.key)) seen.set(p.key, xy(p.lat, p.lon)); });
+  const shown = [...seen].sort((a, b) => counts.get(b[0]) - counts.get(a[0])).slice(0, 300);
+  // A label takes the free side of its dot; with no free side it appears on hover.
+  const taken = shown.map(([, [x, y]]) => [x - 9, y - 9, x + 9, y + 9]);
+  const free = b => b[0] > 0 && b[2] < w && !taken.some(t => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1]);
+  const pins = shown.map(([k, [x, y]]) => {
+    const name = k.split('|')[2], long = (name.length + 1 + num(counts.get(k)).length) * 6.7 + 12;
+    const right = [x + 10, y - 10, x + 10 + long, y + 10], other = [x - 10 - long, y - 10, x - 10, y + 10];
+    const spot = [right, other].find(free), crowded = !spot, left = spot ? spot === other : x > w / 2;
+    if (spot) taken.push(spot);
+    const b = $('button', {className: (left ? 'left ' : '') + (crowded ? 'quiet' : ''), onclick: () => { where.value = where.value === k ? '' : k; update(); }}, $('span', {textContent: name + ' ' + num(counts.get(k))}));
+    b.style.left = x + 'px'; b.style.top = y + 'px'; b.dataset.key = k; b.setAttribute('aria-pressed', where.value === k); return b;
+  });
+  box.replaceChildren(canvas, ...pins);
+}
+if (located.length) { at('map').hidden = false; chart(); let wait; addEventListener('resize', () => { clearTimeout(wait); wait = setTimeout(chart, 150); }); }
+update();
+</script>
+</body>
+</html>

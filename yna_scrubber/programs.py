@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from .i18n import t
-from .paths import is_dir, is_file, list_dir, log_error, long, read_text
+from .paths import copy_plain, is_dir, is_file, list_dir, log_error, read_text
 
 UNINSTALL = r"Microsoft\Windows\CurrentVersion\Uninstall"
 STEAM = (r"Program Files (x86)\Steam\steamapps", r"Program Files\Steam\steamapps",
@@ -103,7 +103,7 @@ def with_hive(path, action):
         copy = os.path.join(tmp, os.path.basename(path))
         for suffix in ("", ".LOG1", ".LOG2"):
             if is_file(path + suffix):
-                shutil.copyfile(long(path + suffix), copy + suffix)
+                copy_plain(path + suffix, copy + suffix)
         problem = None
         for kind in (OfflineHive, LoadedHive):
             try:
@@ -123,7 +123,7 @@ def with_hive(path, action):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def list_programs(root, users):
+def list_programs(roots, users):
     installed, windows = {}, []
 
     def read_uninstall(hive, base, owner):
@@ -146,18 +146,19 @@ def list_programs(root, users):
             hive.value(key, "ProductName"),
             hive.value(key, "DisplayVersion") or hive.value(key, "ReleaseId")) if v)
 
-    with_hive(os.path.join(root, r"Windows\System32\config\SOFTWARE"), read_machine)
+    for root in roots:
+        with_hive(os.path.join(root, r"Windows\System32\config\SOFTWARE"), read_machine)
     for user, home in users:
         with_hive(os.path.join(home, "NTUSER.DAT"),
                   lambda hive, owner=user: read_uninstall(hive, "Software\\" + UNINSTALL, owner))
 
     folders, games, store = [], [], []
-    places = [os.path.join(root, "Program Files"), os.path.join(root, "Program Files (x86)")]
+    places = [os.path.join(root, name) for root in roots for name in ("Program Files", "Program Files (x86)")]
     places += [os.path.join(home, r"AppData\Local\Programs") for _, home in users]
     for place in filter(is_dir, places):
-        folders += [[name, os.path.relpath(place, root)] for name, _, _, is_directory in list_dir(place)
+        folders += [[name, place] for name, _, _, is_directory in list_dir(place)
                     if is_directory]
-    for place in filter(is_dir, (os.path.join(root, sub) for sub in STEAM)):
+    for place in filter(is_dir, (os.path.join(root, sub) for root in roots for sub in STEAM)):
         for name, path, _, _ in list_dir(place):
             game = re.search(r'"name"\s+"([^"]+)"', read_text(path)) if name.startswith("appmanifest_") else None
             if game:

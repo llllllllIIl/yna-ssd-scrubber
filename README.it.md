@@ -2,28 +2,34 @@
 
 [English](README.md)
 
-Recupera i file di un vecchio disco Windows e ne fa un catalogo da consultare nel browser.
-È un solo `.exe`, senza niente da installare, in italiano e in inglese.
+Recupera i file di un vecchio disco Windows e ne fa un catalogo da consultare nel browser,
+con un report che dice dove e quando sono state scattate le foto e cosa c'è scritto sui cartelli.
+È un solo `.exe`, senza niente da installare, per Windows 10 e 11 a 64 bit, in italiano e in inglese.
 
 **Non cancella mai nulla.** Nonostante il nome, il vecchio disco viene solo letto.
 
 ![Il catalogo, con dati inventati](docs/catalog.jpg)
 
+![Il report delle foto con la mappa offline, con dati inventati](docs/photos.jpg)
+
 ## Come si usa
 
 1. Scarica `YNA-SSD-Scrubber.exe` dall'[ultima versione](../../releases/latest).
    Il file non è firmato, quindi Windows può mostrare "PC protetto da Windows": scegli
-   *Ulteriori informazioni*, poi *Esegui comunque*.
+   *Ulteriori informazioni*, poi *Esegui comunque*. Se un antivirus lo blocca, in
+   `YNA-SSD-Scrubber-folder.zip` c'è lo stesso programma in forma di cartella.
 2. Collega il vecchio disco. Se Windows propone di formattarlo o inizializzarlo, rispondi **no**.
    Se è bloccato da BitLocker, aprilo da Esplora file con la chiave di ripristino.
 3. Avvia il programma, scegli la lingua e poi l'opzione 1.
-4. Scegli il vecchio disco. L'elenco mostra di chi è il Windows su ogni disco.
+4. Scegli il vecchio disco. L'elenco mostra il modello e di chi è il Windows. Tutte le sue
+   partizioni vengono lette insieme.
 5. Scegli come portare via i file:
    - **così come sono**, su una chiavetta o un disco esterno;
    - **compressi**, in pacchetti da circa 2 GB con una password generata, da portare su chiavetta
      o caricare online. Puoi fissare un limite, per esempio 50 GB.
 
 Per aprire i pacchetti avvia lo stesso programma e scegli l'opzione 2, oppure usa 7-Zip.
+Con l'opzione 3 crei il report delle foto di qualsiasi cartella.
 Il programma non carica nulla online da solo.
 
 ## Collegare un SSD a un altro PC
@@ -35,19 +41,24 @@ Il programma non carica nulla online da solo.
 
 ## Con il limite di spazio
 
-Il programma usa la compressione massima e salva una sola volta i file doppi. Foto e video sono già
-compressi e si riducono poco. Se non ci sta tutto entrano prima documenti e foto, poi il resto; i video
+Il programma salva una sola volta i file doppi. Se non ci sta tutto, ti fa scegliere tra compressione
+veloce e massima, che sui documenti è circa 4 volte più lenta. Foto e video sono già compressi e si
+riducono poco. Se non ci sta tutto entrano prima documenti e foto, poi il resto; i video
 per ultimi. Quello che resta fuori è elencato nel catalogo come "non copiato".
 
 ## Cosa non fa
 
-- Non legge, non decifra e non copia password salvate e cookie. Elenca siti e nomi utente, così sai
+- Non legge, non decifra e non copia gli archivi di password e i cookie di browser e Thunderbird. Elenca siti e nomi utente, così sai
   quali account recuperare.
 - Non recupera i file già tolti dal cestino.
 - Non prende tutto da `AppData`: solo browser, note adesive, Thunderbird, Outlook, backup iPhone e
   mondi Minecraft.
+- Il report conosce il luogo solo delle foto che contengono le coordinate. Le città lette sui cartelli
+  sono indicate come citazioni, non come luogo dello scatto.
 - I nomi dei file nei pacchetti si vedono anche senza password; il contenuto no.
 
 Usalo solo su dischi tuoi o con il permesso del proprietario.
 
-Per i dettagli tecnici, i test e la compilazione vedi il [README in inglese](README.md). Licenza [MIT](LICENSE).
+Per i dettagli tecnici, i test e la compilazione vedi il [README in inglese](README.md).
+Nomi dei luoghi: [GeoNames](https://www.geonames.org), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+Licenza [MIT](LICENSE).

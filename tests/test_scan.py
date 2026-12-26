@@ -1,3 +1,4 @@
+import os
 import unittest
 
 from tests import fake_ssd
@@ -15,7 +16,7 @@ class ScanTest(DriveTest):
         before = fingerprints(self.ssd)
         scanner = Scanner(self.ssd).run()
         browsers = BrowserData().collect(scanner.users)
-        notes, programs = sticky_notes(scanner.users), list_programs(scanner.root, scanner.users)
+        notes, programs = sticky_notes(scanner.users), list_programs(scanner.roots, scanner.users)
         out = self.folder("report_" + language)
         write_report(out, scanner, browsers, notes, programs)
         self.assertEqual(fingerprints(self.ssd), before, "the source drive must not change")
@@ -25,14 +26,26 @@ class ScanTest(DriveTest):
         scanner, *_ = self.scan()
         names = {e.rel for e in scanner.entries}
         count = {c: sum(e.category == c for e in scanner.entries) for c in {e.category for e in scanner.entries}}
-        self.assertEqual(count, {"photos": fake_ssd.PHOTOS + 6, "videos": 1, "audio": 1, "documents": 3, "mail": 1,
-                                 "projects": 1, "app_data": 1, "sensitive": 2, "other": 1})
+        self.assertEqual(count, {"photos": fake_ssd.PHOTOS + 7, "videos": 1, "audio": 1, "documents": 4, "mail": 1,
+                                 "projects": 1, "app_data": 2, "sensitive": 2, "other": 3})
         self.assertIn(r"Recycle Bin\Users\olduser\Desktop\thrown away.png", names)
         self.assertIn(r"Recycle Bin\Users\olduser\Old papers\inside\letter.pdf", names)
         self.assertIn(r"Windows.old\Users\older\Pictures\ancient.png", names)
-        for left_out in ("DO_NOT_COPY", "rubbish", "wallpaper", "node_modules", ".lnk", ".xyz"):
+        self.assertIn(r"Work\code\main.py", names)
+        self.assertIn(r"Users\olduser\Documents\ends with a dot.\aux.txt", names)
+        for left_out in ("DO_NOT_COPY", "rubbish", "wallpaper", "node_modules", ".lnk", ".pak", "intro.mp4", "Login Data"):
             self.assertFalse([n for n in names if left_out in n], left_out)
         self.assertEqual([i[0] for i in scanner.installers], [r"Users\olduser\Downloads\setup_vlc.exe"])
+
+    def test_every_partition(self):
+        second = self.folder("second")
+        with open(os.path.join(second, "film.mp4"), "wb") as f:
+            f.write(b"film")
+        scanner = Scanner([self.ssd, second]).run()
+        names = {os.path.basename(e.rel): e for e in scanner.entries}
+        self.assertEqual(names["film.mp4"].src, os.path.join(second, "film.mp4"))
+        self.assertEqual(len(names["film.mp4"].rel.split(os.sep)), 2)  # drive letter, then the file
+        self.assertIn("granny.jpg", names)
 
     def test_browsers(self):
         _, browsers, notes, _, _ = self.scan()

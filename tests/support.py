@@ -50,15 +50,15 @@ def drive_letter(folder, preferred):
 
 def run(action, answers, letters=None):
     """Run the program with scripted answers (text, or a function called when asked)."""
-    queue, real_drives, out = iter(answers), cli.drives, io.StringIO()
+    queue, real, out = iter(answers), cli.drives.partitions, io.StringIO()
 
     def answer(prompt=""):
         reply = next(queue)
         return reply() if callable(reply) else reply
 
     def only_ours():
-        return [d for d in real_drives() if letters is None or d["system"] or d["letter"] in letters]
-    with mock.patch("builtins.input", answer), mock.patch.object(cli, "drives", only_ours), \
+        return [d for d in real() if letters is None or d["system"] or d["letter"] in letters]
+    with mock.patch("builtins.input", answer), mock.patch.object(cli.drives, "partitions", only_ours), \
             mock.patch.object(cli, "show"), mock.patch.object(console, "setup"), \
             mock.patch("sys.stdin", io.StringIO()), contextlib.redirect_stdout(out):
         action()
@@ -77,8 +77,8 @@ def fingerprints(folder):
     """{relative path: (content hash, date)} without following junctions."""
     result = {}
     for path, st in paths.walk_files(folder):
-        with open(paths.long(path), "rb") as f:
-            result[os.path.relpath(path, folder)] = (hashlib.sha1(f.read()).hexdigest(), int(st.st_mtime) // 2)
+        with paths.open_read(path) as f:
+            result[paths.below(path, folder)] = (hashlib.sha1(f.read()).hexdigest(), int(st.st_mtime) // 2)
     return result
 
 

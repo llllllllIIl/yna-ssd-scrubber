@@ -12,32 +12,58 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 30
     permissions:
       contents: write
+    env:
+      PYTHONUTF8: "1"
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
       - run: python -m pip install -r requirements.txt
       - name: Test the source
         run: python -m unittest discover -v
-        env:
-          PYTHONUTF8: "1"
       - name: Build the executable
         shell: cmd
         run: call build.bat
       - name: Test the executable
         run: python -m unittest -v tests.test_cli.ExecutableTest
         env:
-          PYTHONUTF8: "1"
           YNA_EXE: dist\YNA-SSD-Scrubber.exe
+      - name: Test the folder version
+        run: python -m unittest -v tests.test_cli.ExecutableTest
+        env:
+          YNA_EXE: build\folder\YNA-SSD-Scrubber\YNA-SSD-Scrubber.exe
+      - name: Recover a real two-partition disk with a protected profile
+        run: python -m unittest -v tests.test_real_disk
+        env:
+          YNA_DISK: "1"
+          YNA_EXE: dist\YNA-SSD-Scrubber.exe
+      - name: Scan with Microsoft Defender
+        shell: pwsh
+        run: |
+          $defender = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          if (-not (Test-Path $defender)) { Write-Host "::warning::Defender is not on this machine"; exit 0 }
+          & $defender -SignatureUpdate | Out-Host
+          & $defender -Scan -ScanType 3 -File "$PWD\dist" -DisableRemediation | Tee-Object -Variable report | Out-Host
+          $code = $LASTEXITCODE
+          if ("$report" -match "found no threats") { Write-Host "Defender: no threats"; exit 0 }
+          if ($code -eq 2) { Write-Host "::error::Defender reported a threat"; exit 1 }
+          Write-Host "::warning::Defender could not finish the scan (code $code)"; exit 0
+      - name: Keep the build
+        uses: actions/upload-artifact@v7
+        with:
+          name: YNA-SSD-Scrubber
+          path: dist/
+          retention-days: 7
       - name: Publish the release
         if: startsWith(github.ref, 'refs/tags/v')
         shell: pwsh
         run: |
-          $exe = "dist/YNA-SSD-Scrubber.exe"
-          (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower() + "  YNA-SSD-Scrubber.exe" | Set-Content dist/SHA256.txt
-          gh release create $env:GITHUB_REF_NAME $exe dist/SHA256.txt --title "YNA SSD Scrubber $env:GITHUB_REF_NAME" --generate-notes
+          $files = "YNA-SSD-Scrubber.exe", "YNA-SSD-Scrubber-folder.zip"
+          $files | ForEach-Object { (Get-FileHash "dist/$_" -Algorithm SHA256).Hash.ToLower() + "  $_" } | Set-Content dist/SHA256.txt
+          gh release create $env:GITHUB_REF_NAME dist/YNA-SSD-Scrubber.exe dist/YNA-SSD-Scrubber-folder.zip dist/SHA256.txt --title "YNA SSD Scrubber $env:GITHUB_REF_NAME" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}

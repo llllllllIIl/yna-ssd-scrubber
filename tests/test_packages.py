@@ -16,7 +16,8 @@ def expected(scanner):
     original = {}
     for entry in scanner.entries:
         if entry.is_folder:
-            original.update({os.path.join(entry.rel, k): v for k, v in fingerprints(entry.src).items()})
+            original.update({os.path.join(entry.rel, k): v for k, v in fingerprints(entry.src).items()
+                             if os.path.basename(k) not in ("key4.db", "logins.json")})
         else:
             name = os.path.basename(entry.src)
             original[entry.rel] = fingerprints(os.path.dirname(entry.src))[name]
@@ -40,6 +41,7 @@ class PackageTest(DriveTest):
         manifest, missing, damaged = packages.open_packages(found, "right", target)
         self.assertEqual((manifest["packages"], missing, damaged), (number, [], []))
         self.assertEqual(recovered(target), expected(scanner))
+        self.assertFalse([n for n in recovered(target) if "key4" in n or "logins" in n])
 
     def test_wrong_password(self):
         _, folder, _ = self.pack("wrong", size=10**9)
@@ -59,11 +61,38 @@ class PackageTest(DriveTest):
         _, missing, damaged = packages.open_packages(found, "right", self.folder("damaged_open"))
         self.assertEqual((missing, damaged), ([2], [3]))
 
+    def test_strongest_compression(self):
+        scanner, folder = Scanner(self.ssd).run(), self.folder("strong")
+        steps = []
+        with mock.patch.object(packages, "IN_MEMORY", 100):  # also covers files read in blocks
+            packages.pack_entries(scanner.entries, folder, "right", lambda n: False,
+                                  lambda number, done, total: steps.append((done, total)), strong=True)
+        self.assertEqual(steps, sorted(steps))
+        self.assertLessEqual(max(done for done, _ in steps), steps[0][1])
+        target = self.folder("strong_open")
+        packages.open_packages(packages.find_packages(folder), "right", target)
+        self.assertEqual(recovered(target), expected(scanner))
+
+    def test_check_after_packing(self):
+        _, folder, _ = self.pack("check")
+        self.assertEqual(packages.verify_packages(folder, "right"), [])
+        with open(packages.find_packages(folder)[2], "r+b") as f:
+            f.truncate(500)
+        self.assertEqual(packages.verify_packages(folder, "right"), [2])
+
+    def test_stick_unplugged(self):
+        folder = self.folder("stick")
+        with mock.patch.object(packages, "add_file", side_effect=OSError), \
+                mock.patch.object(packages.os.path, "isdir", return_value=False), \
+                self.assertRaises(packages.TargetLost):
+            packages.pack_entries(Scanner(self.ssd).run().entries, folder, "right", lambda n: False)
+
     def test_hostile_package_stays_inside(self):
         folder = self.folder("hostile")
         with packages.create_zip(os.path.join(folder, "Package 00.zip"), "right") as archive:
             archive.writestr("fine.txt", b"a")
-            archive.writestr("../../escaped.txt", b"x")
+            for name in ("../../escaped.txt", "..\\escaped.txt", "C:/escaped.txt", "a.txt:hidden"):
+                archive.writestr(name, b"x")
         packages.open_packages(packages.find_packages(folder), "right", os.path.join(folder, "a", "b"))
         self.assertTrue(os.path.exists(os.path.join(folder, "a", "b", "fine.txt")))
         self.assertFalse(os.path.exists(os.path.join(folder, "escaped.txt")))

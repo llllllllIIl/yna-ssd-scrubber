@@ -2,23 +2,21 @@
 import ctypes
 import os
 import re
-import shutil
 import subprocess
 import sys
 import traceback
 
 from . import console as ui
-from . import packages
+from . import drives, packages, photos
 from .browsers import BrowserData, sticky_notes
 from .i18n import LANGUAGES, language, set_language, t, windows_language
-from .paths import errors, human, long, write_text
+from .paths import enable_backup_privilege, errors, human, long, write_text
 from .programs import list_programs
 from .report import write_report
-from .scanner import CATEGORIES, NEW, Scanner, user_folders
+from .scanner import CATEGORIES, COPIED, NEW, Scanner
 
 FOLDER = "YNA-SSD-Scrubber"
 UPLOAD_SITE = "https://www.swisstransfer.com/%s"
-REMOVABLE, FIXED = 2, 3
 
 
 class Stop(Exception):
@@ -31,53 +29,49 @@ def show(target):
         subprocess.run(["explorer.exe", target])
 
 
-def drives():
-    kernel = ctypes.windll.kernel32
-    kernel.SetErrorMode(1)  # no "insert a disk" windows for empty card readers
-    system, mask, found = os.environ.get("SystemDrive", "C:").upper(), kernel.GetLogicalDrives(), []
-    for i in range(26):
-        letter = chr(65 + i) + ":"
-        kind = kernel.GetDriveTypeW(letter + "\\") if mask >> i & 1 else 0
-        if kind not in (REMOVABLE, FIXED):
-            continue
-        name, fs = ctypes.create_unicode_buffer(261), ctypes.create_unicode_buffer(261)
-        ok = bool(kernel.GetVolumeInformationW(letter + "\\", name, 261, None, None, None, fs, 261))
-        windows = ok and os.path.isdir(letter + r"\Windows\System32")
-        found.append({
-            "letter": letter, "ok": ok, "name": name.value or t("unnamed"), "fs": fs.value,
-            "usage": shutil.disk_usage(letter + "\\") if ok else None,
-            "removable": kind == REMOVABLE, "system": letter == system,
-            "users": [u for u, _ in user_folders(letter + "\\") if u.lower() != "public"] if windows else []})
-    return found
-
+# ------------------------------------------------------------------ questions
 
 def ask_source():
-    others = [d for d in drives() if not d["system"]]
-    if not others:
-        raise Stop(t("no_drives"))
-    ui.heading(t("drives"))
-    for d in others:
-        ui.line("%s  %s" % (d["letter"], t("drive_line", d["name"], human(d["usage"].used), human(d["usage"].total))
-                            if d["ok"] else t("drive_locked")))
-        if d["users"]:
-            ui.line("    " + t("drive_users", ", ".join(d["users"])))
+    """Let the user pick a physical disk; return the partitions that can be read."""
     while True:
-        answer = ui.ask(t("ask_source")).upper().rstrip(":\\")
-        chosen = next((d for d in others if d["letter"] == answer + ":"), None)
-        if chosen is None:
-            ui.warn(t("not_listed"))
-        elif not chosen["ok"]:
-            ui.warn(t("unlock_first"))
-            others = [d for d in drives() if not d["system"]] or others
-        else:
-            return chosen["letter"] + "\\"
+        disks = drives.old_disks(drives.partitions())
+        if disks:
+            break
+        ui.warn(t("no_drives"))
+        ui.line(t("no_drives_help"))
+        if ui.ask(t("try_again")).lower() == "n":
+            raise Stop(t("closed"))
+    ui.heading(t("drives"))
+    options = []
+    for disk in disks:
+        lines = [disk[0]["model"] or t("disk")]
+        for part in disk:
+            lines.append("       %s  %s" % (part["letter"], t(
+                "drive_line", part["name"] or t("unnamed"), human(part["usage"].used), human(part["usage"].total))
+                if part["ok"] else t("drive_locked")))
+            if part["users"]:
+                lines.append("           " + t("drive_users", ", ".join(part["users"])))
+        options.append("\n".join(lines))
+    chosen = {part["letter"] for part in disks[ui.menu(t("ask_source"), options) - 1]}
+    while True:
+        parts = [part for part in drives.partitions() if part["letter"] in chosen]
+        locked = [part["letter"] for part in parts if not part["ok"]]
+        if not locked:
+            break
+        ui.warn(t("unlock_first", ", ".join(locked)))
+        if ui.ask(t("unlock_ask")).lower() == "s":
+            break
+    parts = [part for part in parts if part["ok"]]
+    if not parts:
+        raise Stop(t("nothing_readable"))
+    return parts
 
 
-def ask_target(source):
+def ask_target(source_letters):
     ui.heading(t("where_save"))
-    usable = [d for d in drives() if d["ok"] and d["letter"] != source[:2].upper()]
+    usable = [d for d in drives.partitions() if d["ok"] and d["letter"] not in source_letters]
     for d in usable:
-        ui.line("%s  %s" % (d["letter"], t("free", d["name"], human(d["usage"].free))))
+        ui.line("%s  %s" % (d["letter"], t("free", d["name"] or t("unnamed"), human(d["usage"].free))))
         if d["fs"] == "FAT32":
             ui.line("    " + t("fat32"))
     # Prefer a USB stick: on somebody else's PC nothing should stay behind.
@@ -89,7 +83,7 @@ def ask_target(source):
         if re.fullmatch(r"[A-Za-z]:?\\?", answer):
             answer = answer[0].upper() + ":\\" + FOLDER
         answer = os.path.abspath(answer)
-        if os.path.splitdrive(answer)[0].upper() == source[:2].upper():
+        if os.path.splitdrive(answer)[0].upper() in source_letters:
             ui.warn(t("target_is_source"))
             continue
         try:
@@ -129,33 +123,39 @@ def ask_categories(entries, space):
             return chosen
 
 
-def ask_limit():
-    """Largest total size of the packages in bytes, or None."""
+def ask_limit(size):
+    """Return (largest total size in bytes or None, use the strongest compression)."""
     while True:
         answer = ui.ask(t("ask_limit")).lower().replace("gb", "").replace(",", ".").strip()
         if not answer:
-            return None
+            return None, False
         try:
             limit = float(answer)
         except ValueError:
             limit = 0
         if 0 < limit < 100000:
-            ui.line(t("limit_note"))
-            return int(limit * 10**9)
+            break
         ui.warn(t("not_understood"))
+    limit = int(limit * 10**9)
+    if size <= limit:
+        return limit, False  # everything fits already: no need to be slow
+    ui.line(t("limit_over", human(size)))
+    return limit, ui.menu(t("speed"), [t("speed_fast"), t("speed_small")], "1") == 2
 
+
+# ------------------------------------------------------------------ recover
 
 def recover():
-    source = ask_source()
-    try:
-        os.listdir(source)
-    except OSError as e:
-        raise Stop("%s: %s" % (source, e.strerror)) from e
+    if enable_backup_privilege():
+        ui.good(t("protected"))
+    parts = ask_source()
+    letters = {part["letter"] for part in parts}
 
     print()
     progress = ui.Progress()
     ui.step(t("scan"))
-    scanner = Scanner(source, lambda n: progress.update(t("scan_count", n))).run()
+    scanner = Scanner([letter + "\\" for letter in sorted(letters)],
+                      lambda n: progress.update(t("scan_count", n))).run()
     progress.clear()
     ui.good(t("scan_count", len(scanner.entries)))
     ui.step(t("scan_browsers"))
@@ -164,37 +164,42 @@ def recover():
     ui.good(t("found_browsers", len(browsers.bookmarks), len(browsers.history),
               len(browsers.tabs), len(browsers.accounts)))
     ui.step(t("scan_programs"))
-    programs = list_programs(scanner.root, scanner.users)
+    programs = list_programs(scanner.roots, scanner.users)
     ui.good(t("found_programs", len(programs["installed"])))
 
     available = [e for e in scanner.entries if e.status == NEW]
     show_categories(available)
     online = ui.menu(t("how"), [t("how_drive"), t("how_online")]) == 2
-    target = ask_target(source)
+    target = ask_target(letters)
     space = packages.free_space(target) - packages.RESERVE
     chosen = ask_categories(available, None if online else space)
-    limit = ask_limit() if online and chosen else None
-    order = packages.IMPORTANCE if limit else CATEGORIES
-    entries = sorted((e for e in available if e.category in chosen), key=lambda e: order.index(e.category))
+    # The most important files first, in case there is no time to finish.
+    entries = sorted((e for e in available if e.category in chosen),
+                     key=lambda e: packages.IMPORTANCE.index(e.category))
+    limit, strong = ask_limit(sum(e.size for e in entries)) if online and entries else (None, False)
 
     def report(folder):
         write_report(folder, scanner, browsers, notes, programs)
 
     print()
-    if online:
-        send(entries, target, report, progress, limit)
-    else:
-        copy(entries, target, report, progress)
+    try:
+        if online:
+            send(entries, target, report, limit, strong)
+        else:
+            copy(entries, target, report)
+    except packages.TargetLost as e:
+        raise Stop(t("target_lost", e)) from e
     if errors:
         ui.warn(t("unreadable", len(errors)))
     if target[:2].upper() == os.environ.get("SystemDrive", "C:").upper():
         ui.warn(t("clean_up", target))
 
 
-def copy(entries, target, report, progress):
+def copy(entries, target, report):
     report(target)  # the catalogue exists even if the copy is interrupted
     if entries:
         ui.step(t("copying"))
+        progress = ui.Progress()
         try:
             finished = packages.copy_entries(entries, target, lambda done, total: progress.update(
                 t("of", human(done), human(total)), done / total))
@@ -204,14 +209,14 @@ def copy(entries, target, report, progress):
         except KeyboardInterrupt:
             progress.clear()
             ui.warn(t("interrupted_copy"))
-        ui.good(t("copied", sum(e.status == "c" for e in entries)))
+        ui.good(t("copied", sum(e.status == COPIED for e in entries)))
     report(target)
     print()
     ui.good(t("done_copy", target))
     show(os.path.join(target, t("file_catalog")))
 
 
-def send(entries, target, report, progress, limit):
+def send(entries, target, report, limit, strong):
     folder, n = os.path.join(target, t("to_send")), 2
     while os.path.exists(folder):
         folder, n = os.path.join(target, "%s %d" % (t("to_send"), n)), n + 1
@@ -219,6 +224,7 @@ def send(entries, target, report, progress, limit):
     password = packages.new_password()
     write_text(os.path.join(target, t("password_file", os.path.basename(folder))),
                "%s\n\n%s\n" % (password, t("password_text")))
+    progress = ui.Progress()
 
     def wait_for_space(needed):
         progress.clear()
@@ -229,12 +235,13 @@ def send(entries, target, report, progress, limit):
         return ui.ask(t("space_ask")).lower() not in ("f", "s")
 
     ui.step(t("packing"))
-    fat32 = any(d["letter"] == target[:2].upper() and d["fs"] == "FAT32" for d in drives())
+    packages.pack_catalog(folder, password, 0, report)  # a safety net if the PC is switched off
+    fat32 = any(d["letter"] == target[:2].upper() and d["fs"] == "FAT32" for d in drives.partitions())
     result = packages.pack_entries(
         entries, folder, password, wait_for_space,
         lambda i, done, total: progress.update(t("packing_part", i, human(done), human(total)), done / total),
         limit=limit and int(limit * 0.99),  # the rest is for the catalogue
-        max_file=packages.FAT32_FILE if fat32 else None)
+        max_file=packages.FAT32_FILE if fat32 else None, strong=strong)
     progress.clear()
     if result.interrupted:
         ui.warn(t("interrupted_pack"))
@@ -246,6 +253,16 @@ def send(entries, target, report, progress, limit):
     ui.good(t("done_pack", len(sizes), human(sum(sizes)), folder))
     print("\n    PASSWORD  " + ui.paint(ui.INVERSE, " %s " % password))
     ui.line(t("send_password"))
+    if ui.ask(t("ask_verify")).lower() != "n":
+        ui.step(t("verifying"))
+        progress = ui.Progress()
+        damaged = packages.verify_packages(folder, password, lambda i: progress.update(
+            "%s %02d" % (t("package"), i), i / len(sizes)))
+        progress.clear()
+        if damaged:
+            ui.warn(t("verify_failed", ", ".join("%02d" % i for i in damaged)))
+        else:
+            ui.good(t("verified"))
     print()
     ui.line(t("send_how"))
     transfers = -(-sum(sizes) // packages.TRANSFER_LIMIT)
@@ -256,10 +273,17 @@ def send(entries, target, report, progress, limit):
         show(UPLOAD_SITE % language())
 
 
-def open_received():
+# ------------------------------------------------------------------ open packages, photo report
+
+def _first_folder(test):
+    """The program's own folder or Downloads, whichever passes the test."""
     here = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else sys.argv[0]))
     downloads = os.path.join(os.path.expanduser("~"), "Downloads")
-    default = next((f for f in (here, downloads) if packages.find_packages(f)), downloads)
+    return next((folder for folder in (here, downloads) if test(folder)), downloads)
+
+
+def open_received():
+    default = _first_folder(packages.find_packages)
     while True:
         folder = ui.ask(t("ask_packages"), default)
         found = packages.find_packages(folder)
@@ -294,7 +318,38 @@ def open_received():
     # The name comes from a received file: accept only an HTML page inside the folder.
     catalog = os.path.basename(str((manifest or {}).get("catalog", "")))
     show(os.path.join(target, catalog) if catalog.endswith(".html") else target)
+    if ui.ask(t("ask_photos_now")).lower() != "n":
+        photo_report(target)
 
+
+def photo_report(folder=None):
+    default = _first_folder(lambda f: os.path.isdir(os.path.join(f, FOLDER)))
+    while True:
+        folder = os.path.abspath(folder or ui.ask(t("ask_photo_folder"), os.path.join(default, FOLDER)))
+        found = photos.find_photos(folder)
+        if found:
+            break
+        ui.warn(t("no_photos"))
+        folder = None
+    ui.good(t("photos_found", len(found)))
+    if not photos.can_read_text():
+        ui.warn(t("no_ocr"))
+    ui.step(t("photo_step"))
+    progress = ui.Progress()
+    rows = photos.analyse(folder, found, lambda n: progress.update(t("photo_progress", n, len(found)), n / len(found)))
+    progress.clear()
+    if len(rows) < len(found):
+        ui.warn(t("photo_stopped", len(rows), len(found)))
+    unread = sum(row["unread"] for row in rows)
+    if unread:
+        ui.warn(t("photo_unread", unread))
+    page = photos.write_page(folder, rows)
+    ui.good(t("photo_done", len(rows), sum(bool(r["place"]) for r in rows), sum(bool(r["text"]) for r in rows)))
+    ui.good(page)
+    show(page)
+
+
+# ------------------------------------------------------------------ start
 
 def run_as_administrator():
     """Restart with administrator rights; True when the new window has opened."""
@@ -318,12 +373,13 @@ def main():
             default = LANGUAGES.index(language()) + 1
             set_language(LANGUAGES[ui.menu("Lingua / Language", ["Italiano", "English"], str(default)) - 1])
         ui.about()
-        choice = 1 if restarted else ui.menu(t("menu"), [t("menu_recover"), t("menu_open")])
+        choice = 1 if restarted else ui.menu(t("menu"), [t("menu_recover"), t("menu_open"), t("menu_photos")])
         if choice == 1 and not restarted and not ctypes.windll.shell32.IsUserAnAdmin():
             if run_as_administrator():
                 return
             ui.warn(t("not_elevated"))
-        recover() if choice == 1 else open_received()
+        ui.keep_awake()
+        (recover, open_received, photo_report)[choice - 1]()
     except Stop as e:
         print()
         ui.warn(str(e))
@@ -332,5 +388,7 @@ def main():
     except Exception:
         traceback.print_exc()
         ui.warn(t("crash"))
+    finally:
+        ui.keep_awake(False)
     if sys.stdin.isatty():
         input("\n" + t("press_enter"))
