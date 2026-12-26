@@ -37,12 +37,15 @@ def render_page(template, title, data):
 
 def _file_rows(scanner):
     for e in scanner.entries:
-        row = [CATEGORIES.index(e.category), e.rel.replace("\\", "/"), e.size, e.mtime, e.status, int(e.is_folder)]
+        row = [CATEGORIES.index(e.category), e.rel.replace("\\", "/"), e.size, e.mtime, e.status, int(e.is_folder),
+               None, None, e.packages if e.status == COPIED else None]
         # Recycle bin and several partitions: the name shown is not where the file is.
         if len(scanner.roots) > 1 or os.path.join(scanner.root, e.rel) != e.src:
-            row.append(e.src.replace("\\", "/"))
+            row[6] = e.src.replace("\\", "/")
         if e.same_as and e.status == COPIED:  # link to the identical file that was kept
-            row = row[:6] + [None, e.same_as.target.replace("\\", "/")]
+            row[6:8] = None, e.same_as.target.replace("\\", "/")
+        while row[-1] is None:
+            row.pop()
         yield row
 
 

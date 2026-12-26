@@ -6,6 +6,7 @@
 <title>{{TITLE}} - YNA SSD Scrubber</title>
 <style>
 /*STYLE*/
+.whole{white-space:nowrap}
 .columns{display:grid;grid-template-columns:230px minmax(0,1fr);gap:28px;align-items:start}
 nav{position:sticky;top:16px;display:grid;border-left:1px solid var(--line)}
 nav button{display:flex;justify-content:space-between;gap:12px;border:0;text-align:left;padding:5px 12px}
@@ -39,6 +40,7 @@ const fill = (text, ...values) => values.reduce((s, v) => s.replace('%s', () => 
 const num = n => n.toLocaleString(D.locale);
 const date = s => s > 0 ? new Date(s * 1000).toLocaleDateString(D.locale) : '';
 const size = n => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toLocaleString(D.locale, {maximumFractionDigits: i ? 1 : 0}) + ' ' + u[i]; };
+const packs = f => f[8] ? fill(T.in_package, f[8].filter((n, i, a) => !i || n !== a[0]).map(n => String(n).padStart(2, '0')).join('-')) : '';
 const STATUS = {c: T.copied, n: T.not_copied, o: T.cloud, e: T.failed};
 const VIEWABLE = /\.(jpe?g|jpe|jfif|png|gif|bmp|webp|avif|svg)$/i;
 const isWeb = u => /^https?:\/\//i.test(u);
@@ -62,12 +64,13 @@ function shot(f) {
     frame.append(img);
   } else frame.textContent = ext;
   const e = $(url ? 'a' : 'div', {className: 'shot', title: f[1]}, frame, $('div', {className: 'name', textContent: nameOf(f)}),
-    $('div', {className: 'under', textContent: 'oe'.includes(f[4]) ? STATUS[f[4]] : date(f[3]) + '  ' + size(f[2])}));
+    $('div', {className: 'under', textContent: 'oe'.includes(f[4]) ? STATUS[f[4]] : date(f[3]) + '  ' + size(f[2])}),
+    ...(f[8] ? [$('div', {className: 'under', textContent: packs(f)})] : []));
   if (url) { e.href = url; e.target = '_blank'; }
   return e;
 }
 function table(columns, rows) {
-  const cell = (tag, c, ...content) => $(tag, {className: c.num ? 'num' : ''}, ...content);
+  const cell = (tag, c, ...content) => $(tag, {className: c.num ? 'num' : c.whole ? 'whole' : ''}, ...content);
   return $('div', {className: 'scroll'}, $('table', {},
     $('thead', {}, $('tr', {}, ...columns.map(c => cell('th', c, c.title)))),
     $('tbody', {}, ...rows.map(r => $('tr', {}, ...columns.map(c => cell('td', c, ...[].concat(c.value(r)))))))));
@@ -85,7 +88,7 @@ D.categories.forEach((name, i) => {
     show: r => gallery ? $('div', {className: 'sheet'}, ...r.map(shot)) : table([
       {title: T.name, value: f => [link(address(f), nameOf(f) + (f[5] ? ' (' + T.whole_folder + ')' : '')), $('div', {className: 'under', textContent: folderOf(f)})]},
       {title: T.date, value: f => date(f[3])}, {title: T.size, num: 1, value: f => size(f[2])},
-      {title: T.status, value: f => STATUS[f[4]]}], r)});
+      {title: T.status, value: f => packs(f) || STATUS[f[4]]}], r)});
 });
 const B = D.browsers;
 [
@@ -98,6 +101,20 @@ const B = D.browsers;
    columns: [{title: T.webpage, value: r => webpage(r[1], r[2])}, {title: T.last_visit, value: r => date(r[4])}, {title: T.visits, num: 1, value: r => num(r[3])}, browser]},
   {name: T.notes, rows: D.notes, text: r => r[1], show: r => $('div', {}, ...r.map(n => $('div', {className: 'note', textContent: n[1]})))},
 ].forEach(s => { if (s.rows.length) sections.push(Object.assign({per: 100, show: r => table(s.columns, r)}, s)); });
+
+// What each package holds, to download only the useful ones.
+const inside = new Map();
+D.files.forEach(f => { if (f[8] && !f[7]) for (let n = f[8][0]; n <= f[8][1]; n++) {
+  const p = inside.get(n) || {n, kinds: new Map(), size: 0, from: Infinity, to: 0};
+  p.kinds.set(f[0], (p.kinds.get(f[0]) || 0) + 1); p.size += f[2] / (f[8][1] - f[8][0] + 1);
+  if (f[3] > 0) { p.from = Math.min(p.from, f[3]); p.to = Math.max(p.to, f[3]); }
+  inside.set(n, p);
+} });
+if (inside.size) sections.unshift({name: T.packages, notice: T.packages_note, rows: [...inside.values()].sort((a, b) => a.n - b.n), per: 200,
+  text: p => String(p.n).padStart(2, '0') + ' ' + [...p.kinds.keys()].map(k => D.categories[k]).join(' '), show: r => table([
+    {title: T.package, value: p => String(p.n).padStart(2, '0')},
+    {title: T.holds, value: p => [...p.kinds].sort((a, b) => b[1] - a[1]).map(([k, n]) => D.categories[k] + ' ' + num(n)).join(', ')},
+    {title: T.date, whole: 1, value: p => p.to ? [...new Set([date(p.from), date(p.to)])].join(' - ') : ''}, {title: T.size, num: 1, value: p => size(p.size)}], r)});
 
 const main = document.getElementById('main'), nav = document.getElementById('nav');
 nav.setAttribute('aria-label', T.sections);
@@ -144,7 +161,7 @@ const facts = [[T.drive, [D.root, D.windows].filter(Boolean).join('  ')], [T.use
   [T.content, num(D.files.length) + ' ' + T.items + ', ' + size(D.files.reduce((a, f) => a + f[2], 0))], [T.created, D.created],
   [T.problems, D.errors ? fill(T.see_log, num(D.errors), D.log) : ''], ['', $('a', {href: D.programs, textContent: T.to_programs})]];
 document.getElementById('facts').append(...facts.filter(f => f[1]).flatMap(([k, v]) => [$('dt', {}, k), $('dd', {}, v)]));
-if (sections.length) open(sections[0]);
+if (sections.length) open(sections[inside.size ? 1 : 0]);
 else main.append($('p', {className: 'empty', textContent: T.empty}));
 
 // Loading screen: the real contents of this catalogue, listed once per visit.

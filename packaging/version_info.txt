@@ -1,13 +1,13 @@
 VSVersionInfo(
-  ffi=FixedFileInfo(filevers=(1, 0, 0, 0), prodvers=(1, 0, 0, 0)),
+  ffi=FixedFileInfo(filevers=(1, 1, 0, 0), prodvers=(1, 1, 0, 0)),
   kids=[
     StringFileInfo([StringTable('040904B0', [
       StringStruct('FileDescription', 'Recover and catalogue the files of an old Windows drive'),
-      StringStruct('FileVersion', '1.0.0'),
+      StringStruct('FileVersion', '1.1.0'),
       StringStruct('LegalCopyright', 'MIT License'),
       StringStruct('OriginalFilename', 'YNA-SSD-Scrubber.exe'),
       StringStruct('ProductName', 'YNA SSD Scrubber'),
-      StringStruct('ProductVersion', '1.0.0')])]),
+      StringStruct('ProductVersion', '1.1.0')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
 )

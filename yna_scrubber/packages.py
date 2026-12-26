@@ -16,7 +16,7 @@ from .paths import below, log_error, long, open_read, write_text
 from .scanner import COPIED, FAILED, folder_files
 
 RESERVE = 2 * 1024**3        # space always left free on the destination
-PACKAGE_SIZE = 2 * 1024**3   # approximate size of each package
+PACKAGE_SIZE = 500 * 10**6   # approximate size of each package: small enough to download one at a time
 TRANSFER_LIMIT = 50 * 10**9  # free limit of a single SwissTransfer upload
 IN_MEMORY = 64 * 1024**2     # files up to this size are read whole before packing
 ALREADY_COMPRESSED = {"photos", "videos", "audio", "archives"}
@@ -207,6 +207,7 @@ def pack_entries(entries, folder, password, wait_for_space, on_progress=lambda n
         result.packages += 1
         for entry in packed:
             entry.status = COPIED
+            entry.packages = [(entry.packages or [result.packages])[0], result.packages]
         packed.clear()
 
     try:
@@ -261,7 +262,7 @@ def pack_entries(entries, folder, password, wait_for_space, on_progress=lambda n
                 entry.status = FAILED
         for entry in entries:
             if entry.same_as:
-                entry.status = entry.same_as.status
+                entry.status, entry.packages = entry.same_as.status, entry.same_as.packages
 
 
 def pack_catalog(folder, password, number, write_report):
@@ -308,6 +309,17 @@ def find_packages(folder):
         if match:
             found.setdefault(int(match.group(1)), os.path.join(folder, name))
     return found
+
+
+def numbers_text(numbers):
+    """[1, 2, 3, 7] as "01-03, 07"."""
+    groups = []
+    for number in sorted(numbers):
+        if groups and number == groups[-1][1] + 1:
+            groups[-1][1] = number
+        else:
+            groups.append([number, number])
+    return ", ".join("%02d" % a if a == b else "%02d-%02d" % (a, b) for a, b in groups)
 
 
 def check_password(path, password):

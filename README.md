@@ -41,11 +41,13 @@ Windows 10 and 11, in English and Italian.
    partitions are read together.
 5. Choose how to take the files with you:
    - **as they are**, on a USB stick or external drive;
-   - **compressed**, in AES-256 packages of about 2 GB with a generated password, to carry on a
+   - **compressed**, in AES-256 packages of about 500 MB with a generated password, to carry on a
      stick or upload yourself. You can set a maximum size, such as 50 GB: exact copies are
      stored once, and documents and photos go in first.
 
 To open the packages, start the same program and choose option 2, or use 7-Zip.
+Short on space? Open package 00 first: its catalogue says which package holds each file, so you
+can download, open and delete only the ones you need. A single file over 500 MB keeps its own size.
 Option 3 makes the photo report for any folder.
 Nothing is ever uploaded by the program.
 

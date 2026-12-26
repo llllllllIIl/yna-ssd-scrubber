@@ -67,12 +67,13 @@ NEW, COPIED, CLOUD, FAILED = "n", "c", "o", "e"
 
 
 class Entry:
-    __slots__ = ("category", "rel", "src", "size", "mtime", "status", "is_folder", "same_as")
+    __slots__ = ("category", "rel", "src", "size", "mtime", "status", "is_folder", "same_as", "packages")
 
     def __init__(self, category, rel, src, size, mtime, status=NEW, is_folder=False):
         self.category, self.rel, self.src = category, rel, src
         self.size, self.mtime, self.status, self.is_folder = size, mtime, status, is_folder
         self.same_as = None  # the identical file that was kept instead of this one
+        self.packages = None  # [first, last] package that holds it
 
     @property
     def target(self):

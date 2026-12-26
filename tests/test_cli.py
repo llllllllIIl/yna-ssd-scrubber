@@ -29,11 +29,13 @@ class GuidedTest(DriveTest):
                 with open(os.path.join(target, password_file), encoding="utf-8") as f:
                     self.assertIn(password, f.read())
                 number = str(i18n.LANGUAGES.index(language) + 1)
-                run(main_with(), [number, "2", self.tmp, os.path.join(target, sent), "nope", password, opened, ""])
+                run(main_with(), [number, "2", self.tmp, os.path.join(target, sent), "nope", password, opened, "s", ""])
+                self.assertEqual(os.listdir(os.path.join(target, sent)), [])
                 self.assertIn("granny.jpg", page(opened, photo_page)[0])
                 _, data = page(opened, catalog)
                 self.assertEqual({row[4] for row in data["files"]}, {"c"})
-                stored = [row for row in data["files"] if len(row) < 8]  # rows with a link are exact copies
+                stored = [row for row in data["files"] if not row[7]]  # rows with a link are exact copies
+                self.assertEqual({tuple(row[8]) for row in data["files"]}, {(1, 1)})
                 self.assertEqual(len(recovered(opened)), len(stored) + 1)  # one entry is a folder of two
 
     def test_copy_only_some_categories(self):
@@ -54,6 +56,27 @@ class GuidedTest(DriveTest):
         self.assertIn("Old SSD", out)
         self.assertIn("BitLocker recovery key", out)
         self.assertIn("Nothing on this disk can be read", out)
+
+    def test_download_a_few_packages_at_a_time(self):
+        with drive_letter(self.ssd, "GFED") as letter, mock.patch.object(packages, "PACKAGE_SIZE", 3000):
+            sent, opened = self.folder("few"), self.folder("few_open")
+            out = run(main_with("--recover", "--lang", "en"), ["1", "2", sent, "", "", "n", "n"], [letter])
+        password = re.search(r"PASSWORD  +(\S+)", out).group(1)
+        sent = os.path.join(sent, "To send")
+        waiting = self.folder("not_yet")
+        for name in os.listdir(sent):
+            if name != "Package 00.zip":
+                os.rename(os.path.join(sent, name), os.path.join(waiting, name))
+        out = run(main_with(), ["2", "2", sent, password, opened, "y"])  # only the catalogue: no photos to report on
+        self.assertRegex(out, r"Packages not downloaded yet: 01-\d\d")
+        _, data = page(opened, "CATALOG.html")
+        wanted = next(row for row in data["files"] if row[1].endswith("granny.jpg"))
+        name = "Package %02d.zip" % wanted[8][0]
+        os.rename(os.path.join(waiting, name), os.path.join(sent, name))
+        out = run(main_with(), ["2", "2", sent, password, opened, "y", "n"])
+        self.assertNotIn("catalogue, is missing", out)
+        self.assertTrue(any(n.endswith("granny.jpg") for n in recovered(opened)))
+        self.assertEqual(os.listdir(sent), [])
 
     def test_photo_report_alone(self):
         folder, empty = os.path.join(self.ssd, r"Users\olduser\Pictures"), self.folder("no_photos")
@@ -90,10 +113,10 @@ class ExecutableTest(DriveTest):
             self.assertIn("All packages are intact", out)
             password = re.search(r"PASSWORD  +(\S+)", out).group(1)
         opened = self.folder("exe_open")
-        out = self.execute(["2", "2", packed, password, opened, ""])
+        out = self.execute(["2", "2", packed, password, opened, "", ""])
         _, data = page(opened, "CATALOG.html")
         self.assertEqual({row[4] for row in data["files"]}, {"c"}, out)
-        stored = [row for row in data["files"] if len(row) < 8]
+        stored = [row for row in data["files"] if not row[7]]
         self.assertEqual(len(recovered(opened)), len(stored) + 1)
         self.assertEqual(fingerprints(self.ssd), before)
         _, data = page(opened, "PHOTOS.html")

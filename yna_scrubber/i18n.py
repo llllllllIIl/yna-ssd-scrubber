@@ -139,10 +139,12 @@ STRINGS = {
     "done_pack": ("Fatto: %d pacchetti, %s in tutto, in:\n%s", "Done: %d packages, %s in total, in:\n%s"),
     "send_password": ("Mandala a parte (es. per telefono), non insieme ai file.",
                       "Send it separately (e.g. by phone), not together with the files."),
-    "send_how": ("Trascina i pacchetti su swisstransfer.com e manda il link che ti dà.\n"
-                 "Chi li riceve apre questo stesso programma e sceglie 2.",
-                 "Drag the packages to swisstransfer.com and send the link it gives you.\n"
-                 "Whoever receives them opens this same program and chooses 2."),
+    "send_how": ("Trascina i pacchetti su swisstransfer.com e salva il link che ti dà: dura 15 giorni.\n"
+                 "Poi si scaricano uno alla volta. Parti dal pacchetto 00: il suo catalogo dice cosa c'è negli altri.\n"
+                 "Per aprirli avvia questo stesso programma e scegli 2.",
+                 "Drag the packages to swisstransfer.com and keep the link it gives you: it lasts 15 days.\n"
+                 "You can then download them one at a time. Start with package 00: its catalogue says what the others hold.\n"
+                 "To open them, start this same program and choose 2."),
     "send_many": ("Servono almeno %d invii, da massimo 50 GB l'uno.",
                   "You need at least %d transfers of up to 50 GB each."),
     "open_site": ("Apro la cartella e SwissTransfer? INVIO = sì, N = no",
@@ -160,8 +162,10 @@ STRINGS = {
                       "Not enough space in %s. Make room and start again."),
     "no_catalog": ("Manca il pacchetto 00, quello con il catalogo.",
                    "Package 00, the one with the catalogue, is missing."),
-    "missing": ("Mancano i pacchetti: %s", "Missing packages: %s"),
+    "missing": ("Pacchetti non ancora scaricati: %s", "Packages not downloaded yet: %s"),
     "broken": ("Danneggiati, da scaricare di nuovo: %s", "Damaged, download again: %s"),
+    "ask_delete_opened": ("Cancello i %d pacchetti già aperti, per liberare spazio? S = sì, INVIO = no",
+                          "Delete the %d packages just opened, to free space? Y = yes, ENTER = no"),
     "done_open": ("Fatto. I file sono in %s", "Done. The files are in %s"),
     # photo report
     "ask_photos_now": ("Creo anche il report delle foto? INVIO = sì, N = no",
@@ -234,6 +238,12 @@ STRINGS = {
     "p_date": ("Data", "Date"),
     "p_size": ("Dimensione", "Size"),
     "p_status": ("Stato", "Status"),
+    "p_holds": ("Contenuto", "Content"),
+    "p_package": ("Pacchetto", "Package"),
+    "p_packages": ("Pacchetti", "Packages"),
+    "p_packages_note": ("Scarica solo i pacchetti che ti servono: ognuno si apre da solo.",
+                        "Download only the packages you need: each one opens on its own."),
+    "p_in_package": ("pacchetto %s", "package %s"),
     "p_copied": ("copiato", "copied"),
     "p_not_copied": ("non copiato", "not copied"),
     "p_cloud": ("solo su OneDrive", "only on OneDrive"),

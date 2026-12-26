@@ -27,10 +27,12 @@ con un report che dice dove e quando sono state scattate le foto e cosa c'è scr
    partizioni vengono lette insieme.
 5. Scegli come portare via i file:
    - **così come sono**, su una chiavetta o un disco esterno;
-   - **compressi**, in pacchetti da circa 2 GB con una password generata, da portare su chiavetta
+   - **compressi**, in pacchetti da circa 500 MB con una password generata, da portare su chiavetta
      o caricare online. Puoi fissare un limite, per esempio 50 GB.
 
 Per aprire i pacchetti avvia lo stesso programma e scegli l'opzione 2, oppure usa 7-Zip.
+Hai poco spazio? Apri prima il pacchetto 00: il suo catalogo dice in quale pacchetto è ogni file,
+così scarichi, apri e cancelli solo quelli che ti servono. Un file più grande di 500 MB resta intero.
 Con l'opzione 3 crei il report delle foto di qualsiasi cartella.
 Il programma non carica nulla online da solo.
 

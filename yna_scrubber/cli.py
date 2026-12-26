@@ -9,7 +9,7 @@ import traceback
 from . import console as ui
 from . import drives, packages, photos
 from .browsers import BrowserData, sticky_notes
-from .i18n import LANGUAGES, language, set_language, t, windows_language
+from .i18n import LANGUAGES, STRINGS, language, set_language, t, windows_language
 from .paths import enable_backup_privilege, errors, human, long, write_text
 from .programs import list_programs
 from .report import write_report
@@ -261,7 +261,7 @@ def send(entries, target, report, limit, strong):
             "%s %02d" % (t("package"), i), i / len(sizes)))
         progress.clear()
         if damaged:
-            ui.warn(t("verify_failed", ", ".join("%02d" % i for i in damaged)))
+            ui.warn(t("verify_failed", packages.numbers_text(damaged)))
         else:
             ui.good(t("verified"))
     print()
@@ -305,21 +305,25 @@ def open_received():
     ui.step(t("opening"))
     progress = ui.Progress()
     try:
-        manifest, missing, damaged = packages.open_packages(
+        _, missing, damaged = packages.open_packages(
             found, password, target, lambda n: progress.update("%s %02d" % (t("package"), n), n / (max(found) or 1)))
     except packages.NoSpace as e:
         raise Stop(t("no_space_open", e)) from e
     progress.clear()
-    if manifest is None:
+    # Packages can arrive a few at a time: an earlier run may already have opened the catalogue.
+    catalog = next((name for name in STRINGS["file_catalog"] if os.path.isfile(long(os.path.join(target, name)))), None)
+    if catalog is None:
         ui.warn(t("no_catalog"))
     for key, numbers in (("missing", missing), ("broken", damaged)):
         if numbers:
-            ui.warn(t(key, ", ".join("%02d" % n for n in numbers)))
+            ui.warn(t(key, packages.numbers_text(numbers)))
     ui.good(t("done_open", target))
-    # The name comes from a received file: accept only an HTML page inside the folder.
-    catalog = os.path.basename(str((manifest or {}).get("catalog", "")))
-    show(os.path.join(target, catalog) if catalog.endswith(".html") else target)
-    if ui.ask(t("ask_photos_now")).lower() != "n":
+    opened = [path for number, path in found.items() if number not in damaged]
+    if opened and ui.ask(t("ask_delete_opened", len(opened))).lower() in ("s", "y"):
+        for path in opened:
+            os.remove(long(path))
+    show(os.path.join(target, catalog) if catalog else target)
+    if photos.find_photos(target) and ui.ask(t("ask_photos_now")).lower() != "n":
         photo_report(target)
 
 

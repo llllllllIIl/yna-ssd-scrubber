@@ -24,7 +24,16 @@ def expected(scanner):
     return original
 
 
+def names_in(path):
+    with packages.pyzipper.AESZipFile(path) as archive:
+        return archive.namelist()
+
+
 class PackageTest(DriveTest):
+    def test_numbers(self):
+        self.assertEqual(packages.numbers_text([7, 1, 2, 3, 120]), "01-03, 07, 120")
+        self.assertEqual(packages.numbers_text([]), "")
+
     def pack(self, name, password="right", size=3000, wait=lambda needed: False):
         scanner, folder = Scanner(self.ssd).run(), self.folder(name)
         with mock.patch.object(packages, "PACKAGE_SIZE", size):
@@ -37,6 +46,11 @@ class PackageTest(DriveTest):
         scanner, folder, number = self.pack("round")
         self.assertGreater(number, 5)
         self.assertEqual({e.status for e in scanner.entries}, {COPIED})
+        for entry in scanner.entries:  # the catalogue must name the right package
+            first, last = entry.packages
+            where = [n for n, path in packages.find_packages(folder).items() if n and any(
+                name.startswith(entry.target.replace("\\", "/")) for name in names_in(path))]
+            self.assertEqual((min(where), max(where)), (first, last), entry.rel)
         found, target = packages.find_packages(folder), self.folder("round_open")
         manifest, missing, damaged = packages.open_packages(found, "right", target)
         self.assertEqual((manifest["packages"], missing, damaged), (number, [], []))
@@ -48,6 +62,14 @@ class PackageTest(DriveTest):
         with self.assertRaises(packages.WrongPassword):
             packages.check_password(packages.find_packages(folder)[0], "wrong")
         packages.check_password(packages.find_packages(folder)[0], "right")
+
+    def test_one_package_at_a_time(self):
+        scanner, folder, number = self.pack("single")
+        target = self.folder("single_open")
+        for n, path in packages.find_packages(folder).items():  # download, open, delete, next
+            packages.open_packages({n: path}, "right", target)
+            os.remove(path)
+        self.assertEqual(recovered(target), expected(scanner))
 
     def test_missing_and_damaged(self):
         _, folder, _ = self.pack("damaged")
