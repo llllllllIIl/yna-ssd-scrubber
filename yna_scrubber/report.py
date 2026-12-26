@@ -1,0 +1,76 @@
+"""Write the catalogue, the program list, importable bookmarks and the log."""
+import html
+import json
+import os
+from datetime import datetime
+
+from .console import banner_lines
+from .i18n import language, page_strings, t
+from .paths import errors, write_text
+from .scanner import CATEGORIES, COPIED
+
+TEMPLATES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates")
+
+
+def _template(name):
+    with open(os.path.join(TEMPLATES, name), encoding="utf-8") as f:
+        return f.read()
+
+
+def _for_script(data):
+    """JSON that is safe inside a <script> tag, whatever the file names contain."""
+    text = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return text.replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
+def _page(template, title, data):
+    data = dict(data, t=page_strings(), locale={"it": "it-IT", "en": "en-GB"}[language()],
+                catalog=t("file_catalog"), programs=t("file_programs"), log=t("file_log"),
+                created=datetime.now().strftime("%Y-%m-%d %H:%M"))
+    page = _template(template)
+    for mark, value in (("{{LANG}}", language()), ("{{TITLE}}", html.escape(title)),
+                        ("/*STYLE*/", _template("style.css")), ("{{BANNER}}", "\n".join(banner_lines())),
+                        ("/*DATA*/null", _for_script(data))):
+        page = page.replace(mark, value)
+    return page
+
+
+def _file_rows(scanner):
+    for e in scanner.entries:
+        row = [CATEGORIES.index(e.category), e.rel.replace("\\", "/"), e.size, e.mtime, e.status, int(e.is_folder)]
+        if os.path.join(scanner.root, e.rel) != e.src:  # recycle bin: shown name and real name differ
+            row.append(e.src.replace("\\", "/"))
+        if e.same_as and e.status == COPIED:  # link to the identical file that was kept
+            row = row[:6] + [None, e.same_as.target.replace("\\", "/")]
+        yield row
+
+
+def _bookmark_file(browsers):
+    """The Netscape format every browser can import."""
+    out = ["<!DOCTYPE NETSCAPE-Bookmark-file-1>",
+           '<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">',
+           "<TITLE>Bookmarks</TITLE>", "<H1>Bookmarks</H1>", "<DL><p>"]
+    for index, source in enumerate(browsers.sources):
+        rows = [row for row in browsers.bookmarks if row[0] == index]
+        if rows:
+            out.append("<DT><H3>%s</H3>\n<DL><p>" % html.escape(source))
+            out += ['<DT><A HREF="%s">%s</A>' % (html.escape(url), html.escape(title or url))
+                    for _, _, title, url in rows]
+            out.append("</DL><p>")
+    return "\n".join(out + ["</DL><p>"])
+
+
+def write_report(folder, scanner, browsers, notes, programs):
+    write_text(os.path.join(folder, t("file_catalog")), _page("catalog.html", t("p_catalog"), {
+        "root": scanner.root.replace("\\", "/"), "windows": programs["windows"],
+        "users": [name for name, _ in scanner.users], "categories": [t("cat_" + c) for c in CATEGORIES],
+        "files": list(_file_rows(scanner)), "browsers": browsers.as_dict(), "notes": notes,
+        "errors": len(errors)}))
+    write_text(os.path.join(folder, t("file_programs")), _page("programs.html", t("p_programs"), dict(
+        programs, installers=[[rel.replace("\\", "/"), size, date] for rel, size, date in scanner.installers])))
+    if browsers.bookmarks:
+        write_text(os.path.join(folder, t("file_bookmarks")), _bookmark_file(browsers))
+    write_text(os.path.join(folder, t("file_log")), "\n".join([
+        t("log_title", datetime.now().strftime("%Y-%m-%d %H:%M"), scanner.root), "",
+        t("log_errors", len(errors)), *errors, "", t("log_skipped"), *scanner.skipped, "",
+        t("log_ignored", scanner.ignored), ""]))

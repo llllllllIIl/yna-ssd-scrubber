@@ -1,0 +1,159 @@
+import collections
+import os
+import unittest
+from unittest import mock
+
+from tests.support import DriveTest, fingerprints, hold_open, recovered
+from yna_scrubber import packages
+from yna_scrubber.paths import errors
+from yna_scrubber.scanner import COPIED, FAILED, Scanner
+
+Usage = collections.namedtuple("Usage", "total used free")
+
+
+def expected(scanner):
+    """What must come out, from the original files."""
+    original = {}
+    for entry in scanner.entries:
+        if entry.is_folder:
+            original.update({os.path.join(entry.rel, k): v for k, v in fingerprints(entry.src).items()})
+        else:
+            name = os.path.basename(entry.src)
+            original[entry.rel] = fingerprints(os.path.dirname(entry.src))[name]
+    return original
+
+
+class PackageTest(DriveTest):
+    def pack(self, name, password="right", size=3000, wait=lambda needed: False):
+        scanner, folder = Scanner(self.ssd).run(), self.folder(name)
+        with mock.patch.object(packages, "PACKAGE_SIZE", size):
+            number = packages.pack_entries(scanner.entries, folder, password, wait).packages
+        packages.pack_catalog(folder, password, number, lambda tmp: open(
+            os.path.join(tmp, "CATALOG.html"), "w").close())
+        return scanner, folder, number
+
+    def test_round_trip(self):
+        scanner, folder, number = self.pack("round")
+        self.assertGreater(number, 5)
+        self.assertEqual({e.status for e in scanner.entries}, {COPIED})
+        found, target = packages.find_packages(folder), self.folder("round_open")
+        manifest, missing, damaged = packages.open_packages(found, "right", target)
+        self.assertEqual((manifest["packages"], missing, damaged), (number, [], []))
+        self.assertEqual(recovered(target), expected(scanner))
+
+    def test_wrong_password(self):
+        _, folder, _ = self.pack("wrong", size=10**9)
+        with self.assertRaises(packages.WrongPassword):
+            packages.check_password(packages.find_packages(folder)[0], "wrong")
+        packages.check_password(packages.find_packages(folder)[0], "right")
+
+    def test_missing_and_damaged(self):
+        _, folder, _ = self.pack("damaged")
+        found = packages.find_packages(folder)
+        os.remove(found.pop(2))
+        with open(found[3], "r+b") as f:
+            f.seek(os.path.getsize(found[3]) // 3)
+            byte = f.read(1)
+            f.seek(-1, 1)
+            f.write(bytes([byte[0] ^ 255]))
+        _, missing, damaged = packages.open_packages(found, "right", self.folder("damaged_open"))
+        self.assertEqual((missing, damaged), ([2], [3]))
+
+    def test_hostile_package_stays_inside(self):
+        folder = self.folder("hostile")
+        with packages.create_zip(os.path.join(folder, "Package 00.zip"), "right") as archive:
+            archive.writestr("fine.txt", b"a")
+            archive.writestr("../../escaped.txt", b"x")
+        packages.open_packages(packages.find_packages(folder), "right", os.path.join(folder, "a", "b"))
+        self.assertTrue(os.path.exists(os.path.join(folder, "a", "b", "fine.txt")))
+        self.assertFalse(os.path.exists(os.path.join(folder, "escaped.txt")))
+
+    def test_full_disk_waits_and_resumes(self):
+        state = {"calls": 0, "freed": False}
+
+        def usage(_):
+            state["calls"] += 1
+            full = state["calls"] > 4 and not state["freed"]
+            return Usage(10**13, 0, 1000 if full else 10**12)
+
+        def wait(needed):
+            state["freed"] = True
+            return True
+        with mock.patch.object(packages.shutil, "disk_usage", usage):
+            scanner, _, _ = self.pack("full", wait=wait)
+        self.assertTrue(state["freed"])
+        self.assertEqual({e.status for e in scanner.entries}, {COPIED})
+
+    def test_limit_keeps_important_files_and_one_of_each_copy(self):
+        documents = os.path.join(self.ssd, r"Users\olduser\Documents")
+        with open(os.path.join(documents, "long.txt"), "w") as f:
+            f.write("the same words again and again\n" * 40000)
+        content = os.urandom(300000)
+        copies = [os.path.join(self.ssd, r"Users\olduser\Videos", n) for n in ("clip.mp4", "clip copy.mp4", "other.mp4")]
+        self.addCleanup(lambda: [os.remove(p) for p in copies + [os.path.join(documents, "long.txt")]])
+        for path, data in zip(copies, (content, content, os.urandom(1100000))):
+            with open(path, "wb") as f:
+                f.write(data)
+        scanner, folder = Scanner(self.ssd).run(), self.folder("limit")
+        entries = sorted(scanner.entries, key=lambda e: packages.IMPORTANCE.index(e.category))
+        limit = 1300000  # long.txt alone is 1.2 MB before compression
+        result = packages.pack_entries(entries, folder, "right", lambda n: False, limit=limit)
+        self.assertLessEqual(sum(os.path.getsize(p) for p in packages.find_packages(folder).values()), limit)
+        status = {os.path.basename(e.rel): e.status for e in entries}
+        self.assertEqual([status[n] for n in ("long.txt", "clip.mp4", "clip copy.mp4", "other.mp4")],
+                         [COPIED, COPIED, COPIED, "n"])
+        self.assertEqual(result.left_out, 1)
+        target = self.folder("limit_open")
+        packages.open_packages(packages.find_packages(folder), "right", target)
+        names = [os.path.basename(n) for n in recovered(target)]
+        self.assertEqual(sum(n in ("clip.mp4", "clip copy.mp4") for n in names), 1)
+        self.assertIn("long.txt", names)
+
+    def test_unreadable_file(self):
+        release = hold_open(os.path.join(self.ssd, r"Users\olduser\Music\song.mp3"))
+        try:
+            scanner, _, _ = self.pack("unreadable")
+        finally:
+            release()
+        self.assertEqual([e.rel[-8:] for e in scanner.entries if e.status == FAILED], ["song.mp3"])
+        self.assertEqual(len(errors), 1)
+
+    def test_copy_and_resume(self):
+        scanner, target = Scanner(self.ssd).run(), self.folder("copy")
+        self.assertTrue(packages.copy_entries(scanner.entries, target))
+        self.assertEqual(recovered(target), expected(scanner))
+        kept = os.path.join(target, r"files\Photos\More photos\granny.jpg")
+        lost = os.path.join(target, r"files\Videos\Users\olduser\Videos\sea.mp4")
+        inode = os.stat(kept).st_ino
+        os.remove(lost)
+        packages.copy_entries(scanner.entries, target)
+        self.assertTrue(os.path.exists(lost))
+        self.assertEqual(os.stat(kept).st_ino, inode)
+
+    def test_copy_stops_when_full(self):
+        with mock.patch.object(packages.shutil, "disk_usage", lambda _: Usage(10**12, 0, 1000)):
+            self.assertFalse(packages.copy_entries(Scanner(self.ssd).run().entries, self.folder("tiny")))
+
+
+@unittest.skipUnless(os.environ.get("YNA_LARGE"), "writes 4.4 GB: set YNA_LARGE=1 to run it")
+class LargeFileTest(DriveTest):
+    def test_file_over_4_gb(self):
+        source, size = os.path.join(self.tmp, "huge.mp4"), 4400 * 1024**2
+        with open(source, "wb") as f:
+            f.seek(size - 4)
+            f.write(b"END!")
+        archive_path = os.path.join(self.tmp, "huge.zip")
+        with packages.create_zip(archive_path, "right") as archive:
+            packages.add_file(archive, source, "huge.mp4", False)
+        os.remove(source)
+        with packages.pyzipper.AESZipFile(archive_path) as archive:
+            archive.setpassword(b"right")
+            total = 0
+            with archive.open("huge.mp4") as f:
+                while block := f.read(1024**2):
+                    total, last = total + len(block), block
+        self.assertEqual((total, last[-4:]), (size, b"END!"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+/build/
+/dist/
+*.spec
+.venv/
+venv/
+# recovered data must never end up in the repository
+YNA-SSD-Scrubber/
+PASSWORD*.txt
+*.zip

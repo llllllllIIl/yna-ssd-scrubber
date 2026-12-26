@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}} - YNA SSD Scrubber</title>
+<style>
+/*STYLE*/
+#search{width:100%;max-width:440px}
+</style>
+</head>
+<body>
+<div class="page">
+<header class="head">
+<pre class="banner" role="img" aria-label="YNA SSD Scrubber">{{BANNER}}</pre>
+<div><h1>{{TITLE}}</h1><dl class="facts" id="facts"></dl></div>
+</header>
+<input id="search" type="search">
+<main id="main"></main>
+</div>
+<script>
+const D = /*DATA*/null, T = D.t;
+const $ = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const mb = n => (n / 1048576).toLocaleString(D.locale, {maximumFractionDigits: 1}) + ' MB';
+const parts = [
+  [T.installed, '', [T.name, T.version, T.publisher, T.installed_on, T.for], D.installed],
+  [T.games, '', [T.platform, T.game], D.games],
+  [T.store, '', [T.app, T.user], D.store],
+  [T.program_folders, T.folders_note, [T.folder, T.where], D.folders],
+  [T.installers, T.installers_note, [T.file, T.size, T.date], D.installers.map(r => [r[0], mb(r[1]), new Date(r[2] * 1000).toLocaleDateString(D.locale)])],
+];
+const facts = [['windows', D.windows], [T.created, D.created], ['', $('a', {href: D.catalog, textContent: T.to_catalog})]];
+document.getElementById('facts').append(...facts.filter(f => f[1]).flatMap(([k, v]) => [$('dt', {}, k), $('dd', {}, v)]));
+function show(query) {
+  const blocks = parts.map(([title, note, columns, all]) => {
+    const rows = all.filter(r => r.join(' ').toLowerCase().includes(query));
+    return rows.length && $('section', {}, $('h2', {textContent: title + ' (' + rows.length + ')'}), ...(note ? [$('p', {className: 'dim', textContent: note})] : []),
+      $('div', {className: 'scroll'}, $('table', {}, $('thead', {}, $('tr', {}, ...columns.map(c => $('th', {textContent: c})))),
+        $('tbody', {}, ...rows.map(r => $('tr', {}, ...r.map(v => $('td', {textContent: v}))))))));
+  }).filter(Boolean);
+  document.getElementById('main').replaceChildren(...(blocks.length ? blocks : [$('p', {className: 'empty', textContent: T.no_program})]));
+}
+const search = document.getElementById('search');
+search.placeholder = T.search_program; search.setAttribute('aria-label', T.search_program);
+search.oninput = () => show(search.value.trim().toLowerCase());
+show('');
+</script>
+</body>
+</html>

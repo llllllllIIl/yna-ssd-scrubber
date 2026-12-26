@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="{{LANG}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{TITLE}} - YNA SSD Scrubber</title>
+<style>
+/*STYLE*/
+.columns{display:grid;grid-template-columns:230px minmax(0,1fr);gap:28px;align-items:start}
+nav{position:sticky;top:16px;display:grid;border-left:1px solid var(--line)}
+nav button{display:flex;justify-content:space-between;gap:12px;border:0;text-align:left;padding:5px 12px}
+nav button span{color:var(--dim)}
+nav button[aria-current=true],nav button[aria-current=true] span{background:var(--green);color:var(--black)}
+.bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px}
+.bar input{flex:1 1 240px;min-width:0}
+.sheet{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:14px 10px}
+.shot{display:block;min-width:0;color:inherit;text-decoration:none}
+.frame{aspect-ratio:4/3;background:var(--panel);border:1px solid var(--line);display:grid;place-items:center;overflow:hidden;color:var(--dim)}
+a.shot:hover .frame{border-color:var(--green)}
+.frame img{width:100%;height:100%;object-fit:cover;display:block}
+.name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px;font-size:13px}
+.pages{display:flex;gap:12px;align-items:center;margin-top:20px;flex-wrap:wrap}
+.note{border:1px solid var(--line);padding:11px 13px;margin-bottom:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+@media (max-width:760px){.page{padding:18px 14px 50px}.columns{grid-template-columns:minmax(0,1fr);gap:18px}nav{position:static;grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}}
+</style>
+</head>
+<body>
+<div class="page">
+<header class="head">
+<pre class="banner" role="img" aria-label="YNA SSD Scrubber">{{BANNER}}</pre>
+<div><h1>{{TITLE}}</h1><dl class="facts" id="facts"></dl></div>
+</header>
+<div class="columns"><nav id="nav"></nav><main id="main"></main></div>
+</div>
+<script>
+const D = /*DATA*/null, T = D.t;
+const $ = (tag, props = {}, ...children) => { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e; };
+const fill = (text, ...values) => values.reduce((s, v) => s.replace('%s', () => v), text);
+const num = n => n.toLocaleString(D.locale);
+const date = s => s > 0 ? new Date(s * 1000).toLocaleDateString(D.locale) : '';
+const size = n => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toLocaleString(D.locale, {maximumFractionDigits: i ? 1 : 0}) + ' ' + u[i]; };
+const STATUS = {c: T.copied, n: T.not_copied, o: T.cloud, e: T.failed};
+const VIEWABLE = /\.(jpe?g|jpe|jfif|png|gif|bmp|webp|avif|svg)$/i;
+const isWeb = u => /^https?:\/\//i.test(u);
+const nameOf = f => f[1].slice(f[1].lastIndexOf('/') + 1);
+const folderOf = f => f[1].slice(0, Math.max(0, f[1].lastIndexOf('/')));
+
+function address(f) {
+  if (f[4] === 'c') return (f[7] ? f[7].split('/') : ['files', D.categories[f[0]], ...f[1].split('/')]).map(encodeURIComponent).join('/');
+  if (f[4] !== 'n') return null;
+  const path = f[6] || D.root.replace(/\/$/, '') + '/' + f[1];
+  return 'file:///' + path.split('/').map((x, i) => i ? encodeURIComponent(x) : x).join('/');
+}
+const link = (url, text) => url ? $('a', {href: url, target: '_blank', rel: 'noreferrer', textContent: text}) : $('span', {textContent: text});
+
+function shot(f) {
+  const url = address(f), ext = (nameOf(f).match(/\.([^.]+)$/) || [, T.file])[1].toLowerCase();
+  const frame = $('div', {className: 'frame'});
+  if (url && VIEWABLE.test(nameOf(f))) {
+    const img = $('img', {loading: 'lazy', alt: '', src: url});
+    img.onerror = () => { frame.textContent = ext; };
+    frame.append(img);
+  } else frame.textContent = ext;
+  const e = $(url ? 'a' : 'div', {className: 'shot', title: f[1]}, frame, $('div', {className: 'name', textContent: nameOf(f)}),
+    $('div', {className: 'under', textContent: 'oe'.includes(f[4]) ? STATUS[f[4]] : date(f[3]) + '  ' + size(f[2])}));
+  if (url) { e.href = url; e.target = '_blank'; }
+  return e;
+}
+function table(columns, rows) {
+  const cell = (tag, c, ...content) => $(tag, {className: c.num ? 'num' : ''}, ...content);
+  return $('div', {className: 'scroll'}, $('table', {},
+    $('thead', {}, $('tr', {}, ...columns.map(c => cell('th', c, c.title)))),
+    $('tbody', {}, ...rows.map(r => $('tr', {}, ...columns.map(c => cell('td', c, ...[].concat(c.value(r)))))))));
+}
+const webpage = (title, url) => [link(isWeb(url) ? url : null, title || url), $('div', {className: 'under', textContent: url})];
+const browser = {title: T.browser, value: r => D.browsers.sources[r[0]]};
+
+const sections = [];
+D.categories.forEach((name, i) => {
+  const rows = D.files.filter(f => f[0] === i);
+  if (!rows.length) return;
+  const gallery = i < 2;
+  sections.push({name, rows, text: f => f[1], time: 3, size: 2, per: gallery ? 60 : 100,
+    notice: i === 8 ? fill(T.warn_sensitive, name) : '',
+    show: r => gallery ? $('div', {className: 'sheet'}, ...r.map(shot)) : table([
+      {title: T.name, value: f => [link(address(f), nameOf(f) + (f[5] ? ' (' + T.whole_folder + ')' : '')), $('div', {className: 'under', textContent: folderOf(f)})]},
+      {title: T.date, value: f => date(f[3])}, {title: T.size, num: 1, value: f => size(f[2])},
+      {title: T.status, value: f => STATUS[f[4]]}], r)});
+});
+const B = D.browsers;
+[
+  {name: T.accounts, rows: B.accounts, text: r => r[1] + ' ' + r[2], time: 3, notice: T.warn_accounts,
+   columns: [{title: T.site, value: r => link(isWeb(r[1]) ? r[1] : null, r[1])}, {title: T.username, value: r => r[2] || T.encrypted}, {title: T.saved_on, value: r => date(r[3])}, browser]},
+  {name: T.bookmarks, rows: B.bookmarks, text: r => r[1] + ' ' + r[2] + ' ' + r[3],
+   columns: [{title: T.webpage, value: r => webpage(r[2], r[3])}, {title: T.folder, value: r => r[1]}, browser]},
+  {name: T.tabs, rows: B.tabs, text: r => r[1] + ' ' + r[2], columns: [{title: T.webpage, value: r => webpage(r[1], r[2])}, browser]},
+  {name: T.history, rows: B.history, text: r => r[1] + ' ' + r[2], time: 4, notice: T.warn_private,
+   columns: [{title: T.webpage, value: r => webpage(r[1], r[2])}, {title: T.last_visit, value: r => date(r[4])}, {title: T.visits, num: 1, value: r => num(r[3])}, browser]},
+  {name: T.notes, rows: D.notes, text: r => r[1], show: r => $('div', {}, ...r.map(n => $('div', {className: 'note', textContent: n[1]})))},
+].forEach(s => { if (s.rows.length) sections.push(Object.assign({per: 100, show: r => table(s.columns, r)}, s)); });
+
+const main = document.getElementById('main'), nav = document.getElementById('nav');
+nav.setAttribute('aria-label', T.sections);
+function open(s) {
+  [...nav.children].forEach(b => b.setAttribute('aria-current', b.dataset.name === s.name));
+  let page = 0, found = s.rows, timer;
+  const search = $('input', {type: 'search', placeholder: fill(T.search, s.name.toLowerCase())});
+  search.setAttribute('aria-label', search.placeholder);
+  const year = $('select'), order = $('select'), count = $('span', {className: 'dim'}), body = $('div'), pages = $('div', {className: 'pages'});
+  year.setAttribute('aria-label', T.year); order.setAttribute('aria-label', T.order);
+  const bar = $('div', {className: 'bar'}, search);
+  const yearOf = r => r[s.time] > 0 ? new Date(r[s.time] * 1000).getFullYear() : 0;
+  if (s.time) {
+    year.append(new Option(T.all_years, ''), ...[...new Set(s.rows.map(yearOf))].filter(Boolean).sort((a, b) => b - a).map(y => new Option(y, y)));
+    order.append(new Option(T.newest, 'new'), new Option(T.oldest, 'old'));
+    if (s.size) order.append(new Option(T.largest, 'size'));
+    bar.append(year, order);
+  }
+  bar.append(count);
+  const draw = () => {
+    const last = Math.max(1, Math.ceil(found.length / s.per));
+    body.replaceChildren(found.length ? s.show(found.slice(page * s.per, (page + 1) * s.per)) : $('p', {className: 'empty', textContent: T.nothing}));
+    count.textContent = num(found.length) + ' ' + (found.length === 1 ? T.item : T.items) + (s.size ? ', ' + size(found.reduce((a, r) => a + r[s.size], 0)) : '');
+    const go = step => () => { page += step; draw(); main.scrollIntoView(); };
+    pages.replaceChildren(...(last > 1 ? [$('button', {textContent: T.previous, disabled: !page, onclick: go(-1)}),
+      $('span', {textContent: fill(T.page, num(page + 1), num(last))}), $('button', {textContent: T.next, disabled: page >= last - 1, onclick: go(1)})] : []));
+  };
+  const update = () => {
+    const words = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    found = s.rows.filter(r => (!year.value || yearOf(r) == year.value) && (!words.length || (x => words.every(w => x.includes(w)))(s.text(r).toLowerCase())));
+    if (s.time) found.sort((a, b) => order.value === 'size' ? b[s.size] - a[s.size] : order.value === 'old' ? a[s.time] - b[s.time] : b[s.time] - a[s.time]);
+    page = 0; draw();
+  };
+  search.oninput = () => { clearTimeout(timer); timer = setTimeout(update, 180); };
+  year.onchange = order.onchange = update;
+  main.replaceChildren(...(s.notice ? [$('p', {className: 'notice', textContent: s.notice})] : []), bar, body, pages);
+  update();
+}
+sections.forEach(s => {
+  const b = $('button', {onclick: () => open(s)}, s.name, $('span', {textContent: num(s.rows.length)}));
+  b.dataset.name = s.name; nav.append(b);
+});
+const facts = [[T.drive, [D.root, D.windows].filter(Boolean).join('  ')], [T.users, D.users.join(', ')],
+  [T.content, num(D.files.length) + ' ' + T.items + ', ' + size(D.files.reduce((a, f) => a + f[2], 0))], [T.created, D.created],
+  [T.problems, D.errors ? fill(T.see_log, num(D.errors), D.log) : ''], ['', $('a', {href: D.programs, textContent: T.to_programs})]];
+document.getElementById('facts').append(...facts.filter(f => f[1]).flatMap(([k, v]) => [$('dt', {}, k), $('dd', {}, v)]));
+if (sections.length) open(sections[0]);
+else main.append($('p', {className: 'empty', textContent: T.empty}));
+
+// Loading screen: the real contents of this catalogue, listed once per visit.
+(async () => {
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  try { if (sessionStorage.yna) return; sessionStorage.yna = 1; } catch { /* storage can be off for local files */ }
+  const boot = $('div', {className: 'boot'}, document.querySelector('.banner').cloneNode(true));
+  let stop = false;
+  const skip = () => { stop = true; boot.remove(); removeEventListener('keydown', skip); };
+  boot.onclick = skip; addEventListener('keydown', skip);
+  document.body.append(boot);
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  await wait(250);
+  for (const s of sections) {
+    if (stop) return;
+    boot.append($('div', {textContent: '[+] ' + T.loading + ' ' + (s.name + ' ').padEnd(24, '.') + ' ' + num(s.rows.length)}));
+    await wait(70);
+  }
+  boot.append($('div', {className: 'dim', textContent: '\n' + T.skip}));
+  await wait(450);
+  if (!stop) skip();
+})();
+</script>
+</body>
+</html>

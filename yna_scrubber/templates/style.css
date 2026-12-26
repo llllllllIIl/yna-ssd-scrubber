@@ -1,0 +1,36 @@
+:root{color-scheme:dark;--black:#000;--panel:#04140a;--line:#12502a;--dim:#63ad7b;--text:#bdf5cd;--green:#2bff6a}
+*{box-sizing:border-box;border-radius:0}
+html{scrollbar-color:var(--line) var(--black)}
+body{margin:0;background:var(--black);color:var(--text);font:14px/1.55 "Cascadia Mono",Consolas,"DejaVu Sans Mono",monospace}
+a{color:var(--green);text-underline-offset:3px}
+h1,h2{font-weight:400;color:var(--green);margin:0}
+h1{font-size:20px;line-height:1.3}
+h2{font-size:17px;margin:34px 0 8px}
+p{margin:0 0 10px;max-width:78ch}
+button,input,select{font:inherit;color:var(--text);background:var(--black);border:1px solid var(--line);padding:7px 11px}
+button{cursor:pointer}
+button:hover:not(:disabled){border-color:var(--green);color:var(--green)}
+button:disabled{opacity:.4;cursor:default}
+input::placeholder{color:var(--dim)}
+:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.banner{margin:0;color:var(--green);font-size:clamp(4.6px,1.15vw,9px);line-height:1.17;white-space:pre;user-select:none}
+.page{max-width:1320px;margin:0 auto;padding:28px 24px 60px}
+.facts{display:grid;grid-template-columns:max-content 1fr;gap:0 18px;margin:12px 0 0}
+.facts dt{color:var(--dim)}
+.facts dd{margin:0;overflow-wrap:anywhere}
+.head{display:flex;flex-wrap:wrap;gap:22px 48px;align-items:flex-end;margin-bottom:28px}
+.head>div{min-width:0}
+.dim{color:var(--dim)}
+.notice{background:var(--green);color:var(--black);padding:7px 11px;max-width:none}
+.scroll{overflow-x:auto;border:1px solid var(--line)}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:6px 12px;vertical-align:top;overflow-wrap:anywhere}
+th{color:var(--dim);font-weight:400;white-space:nowrap;border-bottom:1px solid var(--line)}
+tbody tr:hover{background:var(--panel)}
+.num{text-align:right;white-space:nowrap}
+.under{color:var(--dim);font-size:12px}
+.empty{padding:44px 0;color:var(--dim)}
+.boot{position:fixed;inset:0;z-index:9;background:var(--black);padding:28px 24px;overflow:hidden;cursor:pointer}
+.boot .banner{font-size:clamp(5px,1.7vw,14px);margin-bottom:22px}
+.boot div{white-space:pre;color:var(--green)}
+.boot div.dim{color:var(--dim)}
