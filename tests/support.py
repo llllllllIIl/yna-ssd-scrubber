@@ -4,11 +4,11 @@ import ctypes
 import hashlib
 import io
 import json
+import msvcrt
 import os
 import re
 import subprocess
 import tempfile
-import time
 import unittest
 from unittest import mock
 
@@ -66,18 +66,17 @@ def run(action, answers, letters=None):
     return out.getvalue()
 
 
-def hold_open(path):
-    """Open a file so that nobody else can read it, like a damaged area of a disk."""
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateFileW.restype = ctypes.c_void_p
-    kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
-                                   ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
-    for _ in range(50):  # an antivirus may still be looking at a file just written
-        handle = kernel.CreateFileW(path, 0x80000000, 0, None, 3, 0, None)
-        if handle != ctypes.c_void_p(-1).value:
-            return lambda: kernel.CloseHandle(ctypes.c_void_p(handle))
-        time.sleep(0.1)
-    raise ctypes.WinError(ctypes.get_last_error())
+@contextlib.contextmanager
+def bad_sector(path, at):
+    """Make one byte of a file impossible to read, like a damaged area of a disk."""
+    with open(path, "r+b") as f:
+        f.seek(at)
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        try:
+            yield
+        finally:
+            f.seek(at)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def fingerprints(folder):

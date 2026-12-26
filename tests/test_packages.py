@@ -3,9 +3,9 @@ import os
 import unittest
 from unittest import mock
 
-from tests.support import DriveTest, fingerprints, hold_open, recovered
+from tests.support import DriveTest, bad_sector, fingerprints, recovered
 from yna_scrubber import packages
-from yna_scrubber.paths import errors, open_read
+from yna_scrubber.paths import errors
 from yna_scrubber.scanner import COPIED, FAILED, Scanner
 
 Usage = collections.namedtuple("Usage", "total used free")
@@ -138,17 +138,24 @@ class PackageTest(DriveTest):
         self.assertEqual(sum(n in ("clip.mp4", "clip copy.mp4") for n in names), 1)
         self.assertIn("long.txt", names)
 
-    def test_unreadable_file(self):
+    def test_damaged_area_of_the_disk(self):
         song = os.path.join(self.ssd, r"Users\olduser\Music\song.mp3")
-        release = hold_open(song)
-        try:
-            with self.assertRaises(PermissionError):
-                open_read(song)
-            scanner, _, _ = self.pack("unreadable")
-        finally:
-            release()
-        self.assertEqual([e.rel[-8:] for e in scanner.entries if e.status == FAILED], ["song.mp3"])
-        self.assertEqual(len(errors), 1)
+        for name, in_memory in (("small", packages.IN_MEMORY), ("large", 100)):
+            with self.subTest(name), bad_sector(song, 300), mock.patch.object(packages, "IN_MEMORY", in_memory):
+                errors.clear()
+                scanner, folder, _ = self.pack("sector_" + name)
+                self.assertEqual([e.rel[-8:] for e in scanner.entries if e.status == FAILED], ["song.mp3"])
+                self.assertEqual(len(errors), 1)
+                self.assertEqual(packages.verify_packages(folder, "right"), [])
+                target = self.folder("sector_open_" + name)
+                packages.open_packages(packages.find_packages(folder), "right", target)
+            wanted = {n: v for n, v in expected(scanner).items() if not n.endswith("song.mp3")}
+            self.assertEqual({n: v for n, v in recovered(target).items() if not n.endswith("song.mp3")}, wanted)
+        with bad_sector(song, 300):
+            errors.clear()
+            scanner = Scanner(self.ssd).run()
+            self.assertTrue(packages.copy_entries(scanner.entries, self.folder("sector_copy")))
+            self.assertEqual([e.rel[-8:] for e in scanner.entries if e.status == FAILED], ["song.mp3"])
 
     def test_copy_and_resume(self):
         scanner, target = Scanner(self.ssd).run(), self.folder("copy")

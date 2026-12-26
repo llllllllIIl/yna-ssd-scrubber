@@ -50,6 +50,10 @@ STRINGS = {
                    "Which one is the old drive? I read all of its partitions."),
     "unlock_first": ("%s è bloccato: aprilo da Esplora file con la chiave di ripristino BitLocker.",
                      "%s is locked: open it in File Explorer with the BitLocker recovery key."),
+    "unlock_help": ("La chiave ha 48 cifre. Di solito è salvata nell'account Microsoft usato su quel PC:\n"
+                    "account.microsoft.com/devices/recoverykey",
+                    "The key has 48 digits. It is usually saved in the Microsoft account used on that PC:\n"
+                    "account.microsoft.com/devices/recoverykey"),
     "unlock_ask": ("INVIO = controlla di nuovo, S = salta questa parte", "ENTER = check again, S = skip this part"),
     "nothing_readable": ("Su questo disco non c'è niente di leggibile.", "Nothing on this disk can be read."),
     "protected": ("Posso leggere anche le cartelle protette.", "I can also read protected folders."),

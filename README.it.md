@@ -19,7 +19,9 @@ con un report che dice dove e quando sono state scattate le foto e cosa c'è scr
    *Ulteriori informazioni*, poi *Esegui comunque*. Se un antivirus lo blocca, in
    `YNA-SSD-Scrubber-folder.zip` c'è lo stesso programma in forma di cartella.
 2. Collega il vecchio disco. Se Windows propone di formattarlo o inizializzarlo, rispondi **no**.
-   Se è bloccato da BitLocker, aprilo da Esplora file con la chiave di ripristino.
+   Se è bloccato da BitLocker, aprilo da Esplora file con la chiave di ripristino, che di
+   solito è salvata nell'[account Microsoft](https://account.microsoft.com/devices/recoverykey) usato
+   su quel PC. Senza la chiave i dati non si possono leggere.
 3. Avvia il programma, scegli la lingua e poi l'opzione 1.
 4. Scegli il vecchio disco. L'elenco mostra il modello e di chi è il Windows. Tutte le sue
    partizioni vengono lette insieme.

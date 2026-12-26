@@ -33,7 +33,9 @@ Windows 10 and 11, in English and Italian.
    *More info*, then *Run anyway*. You can compare it with `SHA256.txt`, or build it yourself.
    If an antivirus blocks it, `YNA-SSD-Scrubber-folder.zip` holds the same program as a folder.
 2. Connect the old drive. If Windows offers to format or initialise it, say **no**.
-   If it is locked by BitLocker, open it in File Explorer with the recovery key.
+   If it is locked by BitLocker, open it in File Explorer with the recovery key,
+   which is usually saved in the [Microsoft account](https://account.microsoft.com/devices/recoverykey)
+   used on that PC. Without the key the data cannot be read.
 3. Start the program, choose your language, then option 1.
 4. Pick the old disk. The list shows its model and whose Windows is on it. All of its
    partitions are read together.

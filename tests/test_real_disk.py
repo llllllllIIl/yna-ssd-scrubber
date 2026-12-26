@@ -13,6 +13,14 @@ from tests.support import fingerprints, page
 from yna_scrubber import drives, paths
 
 
+def set_permissions(folder, user):
+    """Leave access to one user only, given as a security identifier."""
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+                    "$ErrorActionPreference = 'Stop'; $a = New-Object Security.AccessControl.DirectorySecurity;"
+                    "$a.SetSecurityDescriptorSddlForm('D:P(A;OICI;FA;;;%s)', 'Access');"
+                    "[IO.Directory]::SetAccessControl('%s', $a)" % (user, folder)], check=True)
+
+
 @unittest.skipUnless(os.environ.get("YNA_DISK"), "creates a virtual disk: set YNA_DISK=1 as administrator")
 class RealDiskTest(unittest.TestCase):
     letters = "RS"
@@ -41,9 +49,7 @@ class RealDiskTest(unittest.TestCase):
         self.write(r"R:\Users\olduser\Pictures\cat.png", b"picture")
         self.write(r"S:\Backup\film.mp4", b"film" * 1000)
         # Permissions of a user this PC does not know: nobody else may open the profile.
-        for command in (["icacls", r"R:\Users\olduser", "/inheritance:r", "/grant:r", "*S-1-5-21-1-2-3-1001:(OI)(CI)F"],):
-            done = subprocess.run(command, capture_output=True, text=True)
-            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        set_permissions(r"R:\Users\olduser", "S-1-5-21-1-2-3-1001")
         with self.assertRaises(PermissionError):
             os.listdir(r"R:\Users\olduser")
 

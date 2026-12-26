@@ -59,6 +59,7 @@ def ask_source():
         if not locked:
             break
         ui.warn(t("unlock_first", ", ".join(locked)))
+        ui.line(t("unlock_help"))
         if ui.ask(t("unlock_ask")).lower() == "s":
             break
     parts = [part for part in parts if part["ok"]]
