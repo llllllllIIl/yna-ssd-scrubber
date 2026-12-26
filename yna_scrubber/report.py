@@ -4,6 +4,7 @@ import json
 import os
 from datetime import datetime
 
+from .browsers import BrowserData
 from .console import banner_lines
 from .i18n import language, page_strings, t
 from .paths import errors, write_text
@@ -35,8 +36,8 @@ def render_page(template, title, data):
     return page
 
 
-def _file_rows(scanner):
-    for e in scanner.entries:
+def _file_rows(scanner, entries):
+    for e in entries:
         row = [CATEGORIES.index(e.category), e.rel.replace("\\", "/"), e.size, e.mtime, e.status, int(e.is_folder),
                None, None, e.packages if e.status == COPIED else None]
         # Recycle bin and several partitions: the name shown is not where the file is.
@@ -64,12 +65,21 @@ def _bookmark_file(browsers):
     return "\n".join(out + ["</DL><p>"])
 
 
+def package_page(scanner, number, entries):
+    """(name, HTML) of the page inside one package: it works without the others."""
+    title = "%s %02d" % (t("package"), number)
+    return title.upper() + ".html", render_page("catalog.html", title, {
+        "root": ", ".join(scanner.roots).replace("\\", "/"), "windows": "", "users": [name for name, _ in scanner.users],
+        "categories": [t("cat_" + c) for c in CATEGORIES], "files": list(_file_rows(scanner, entries)),
+        "browsers": BrowserData().as_dict(), "notes": [], "errors": 0, "part": number})
+
+
 def write_report(folder, scanner, browsers, notes, programs):
     write_text(os.path.join(folder, t("file_catalog")), render_page("catalog.html", t("p_catalog"), {
         "root": ", ".join(scanner.roots).replace("\\", "/"), "windows": programs["windows"],
         "users": [name for name, _ in scanner.users], "categories": [t("cat_" + c) for c in CATEGORIES],
-        "files": list(_file_rows(scanner)), "browsers": browsers.as_dict(), "notes": notes,
-        "errors": len(errors)}))
+        "files": list(_file_rows(scanner, scanner.entries)), "browsers": browsers.as_dict(), "notes": notes,
+        "errors": len(errors), "part": 0}))
     write_text(os.path.join(folder, t("file_programs")), render_page("programs.html", t("p_programs"), dict(
         programs, installers=[[rel.replace("\\", "/"), size, date] for rel, size, date in scanner.installers])))
     if browsers.bookmarks:

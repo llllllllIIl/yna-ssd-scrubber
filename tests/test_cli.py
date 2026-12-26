@@ -18,20 +18,20 @@ def main_with(*arguments):
 
 class GuidedTest(DriveTest):
     def test_send_and_open_in_both_languages(self):
-        for language, sent, password_file, catalog, photo_page in (
-                ("it", "Da inviare", "PASSWORD di Da inviare.txt", "CATALOGO.html", "FOTO.html"),
-                ("en", "To send", "PASSWORD for To send.txt", "CATALOG.html", "PHOTOS.html")):
+        for language, sent, password_file, catalog, photo_page, part in (
+                ("it", "Da inviare", "PASSWORD di Da inviare.txt", "CATALOGO.html", "FOTO.html", "Pacchetto 01"),
+                ("en", "To send", "PASSWORD for To send.txt", "CATALOG.html", "PHOTOS.html", "Package 01")):
             with self.subTest(language), drive_letter(self.ssd, "XYWV") as letter:
                 target, opened = self.folder("send_" + language), self.folder("open_" + language)
                 out = run(main_with("--recover", "--lang", language),
-                          ["7", "1", "2", letter + r"\inside", target, "abc", "", "zero", "50", "", "n"], [letter])
+                          ["7", "1", "2", letter + r"\inside", target, "abc", "", "zero", "50", "", "", "n"], [letter])
                 password = re.search(r"PASSWORD  +(\S+)", out).group(1)
                 with open(os.path.join(target, password_file), encoding="utf-8") as f:
                     self.assertIn(password, f.read())
                 number = str(i18n.LANGUAGES.index(language) + 1)
                 run(main_with(), [number, "2", self.tmp, os.path.join(target, sent), "nope", password, opened, "s", ""])
                 self.assertEqual(os.listdir(os.path.join(target, sent)), [])
-                self.assertIn("granny.jpg", page(opened, photo_page)[0])
+                self.assertIn("granny.jpg", page(os.path.join(opened, part), photo_page)[0])
                 _, data = page(opened, catalog)
                 self.assertEqual({row[4] for row in data["files"]}, {"c"})
                 stored = [row for row in data["files"] if not row[7]]  # rows with a link are exact copies
@@ -58,9 +58,9 @@ class GuidedTest(DriveTest):
         self.assertIn("Nothing on this disk can be read", out)
 
     def test_download_a_few_packages_at_a_time(self):
-        with drive_letter(self.ssd, "GFED") as letter, mock.patch.object(packages, "PACKAGE_SIZE", 3000):
+        with drive_letter(self.ssd, "GFED") as letter, mock.patch.object(packages, "PACKAGE_SIZES", [3000, 5000, 9000]):
             sent, opened = self.folder("few"), self.folder("few_open")
-            out = run(main_with("--recover", "--lang", "en"), ["1", "2", sent, "", "", "n", "n"], [letter])
+            out = run(main_with("--recover", "--lang", "en"), ["1", "2", sent, "", "", "1", "n", "n"], [letter])
         password = re.search(r"PASSWORD  +(\S+)", out).group(1)
         sent = os.path.join(sent, "To send")
         waiting = self.folder("not_yet")
@@ -75,8 +75,25 @@ class GuidedTest(DriveTest):
         os.rename(os.path.join(waiting, name), os.path.join(sent, name))
         out = run(main_with(), ["2", "2", sent, password, opened, "y", "n"])
         self.assertNotIn("catalogue, is missing", out)
+        self.assertTrue(os.path.isfile(os.path.join(opened, name[:-4], name[:-4].upper() + ".html")))
         self.assertTrue(any(n.endswith("granny.jpg") for n in recovered(opened)))
         self.assertEqual(os.listdir(sent), [])
+
+        # Everything has arrived, but there is room for only two more packages.
+        for name in os.listdir(waiting):
+            os.rename(os.path.join(waiting, name), os.path.join(sent, name))
+        left, room = len(os.listdir(sent)), iter([10**12] * 2)
+        with mock.patch.object(packages, "free_space", lambda _: next(room, 0)):
+            out = run(main_with(), ["2", "2", sent, password, opened, "y", "n"])
+        self.assertRegex(out, r"Still to open: \d\d")
+        self.assertEqual(len(os.listdir(sent)), left - 2)
+        out = run(main_with(), ["2", "2", sent, password, opened, "", "n"])  # start again, keeping the zips
+        self.assertEqual(len(os.listdir(sent)), left - 2)
+        out = run(main_with(), ["2", "2", sent, password, opened, "y", "y"])
+        self.assertIn("Already open: ", out)
+        self.assertEqual(os.listdir(sent), [])
+        stored = [row for row in page(opened, "CATALOG.html")[1]["files"] if not row[7]]
+        self.assertEqual(len(recovered(opened)), len(stored) + 1)
 
     def test_photo_report_alone(self):
         folder, empty = os.path.join(self.ssd, r"Users\olduser\Pictures"), self.folder("no_photos")
@@ -107,7 +124,7 @@ class ExecutableTest(DriveTest):
             # Real PCs have other disks: find ours in the numbered list.
             menu = self.execute([], "--recover", "--lang", "en")
             number = re.search(r"\[(\d+)\](?:(?!\[\d+\]).)*?" + letter, menu, re.S).group(1)
-            out = self.execute([number, "2", self.folder("exe"), "", "70", "", "n"], "--recover", "--lang", "en")
+            out = self.execute([number, "2", self.folder("exe"), "", "70", "", "", "n"], "--recover", "--lang", "en")
             packed = os.path.join(self.tmp, "exe", "To send")
             self.assertEqual(sorted(os.listdir(packed)), ["Package 00.zip", "Package 01.zip"], out)
             self.assertIn("All packages are intact", out)
@@ -119,7 +136,7 @@ class ExecutableTest(DriveTest):
         stored = [row for row in data["files"] if not row[7]]
         self.assertEqual(len(recovered(opened)), len(stored) + 1)
         self.assertEqual(fingerprints(self.ssd), before)
-        _, data = page(opened, "PHOTOS.html")
+        _, data = page(os.path.join(opened, "Package 01"), "PHOTOS.html")
         trip = next(p for p in data["photos"] if p["file"].endswith("trip.jpg"))
         self.assertEqual((trip["place"]["name"], trip["date"]), ("Bologna", "2019-08-10 17:45"), out)
         if "text recognition is missing" not in out:

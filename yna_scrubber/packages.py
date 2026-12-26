@@ -5,19 +5,20 @@ import os
 import re
 import secrets
 import shutil
+import signal
 import tempfile
 import time
 import zlib
 
 import pyzipper
 
-from .i18n import t
+from .i18n import STRINGS, t
 from .paths import below, log_error, long, open_read, write_text
 from .scanner import COPIED, FAILED, folder_files
 
 RESERVE = 2 * 1024**3        # space always left free on the destination
-PACKAGE_SIZE = 500 * 10**6   # approximate size of each package: small enough to download one at a time
-TRANSFER_LIMIT = 50 * 10**9  # free limit of a single SwissTransfer upload
+PACKAGE_SIZES = [500 * 10**6, 5 * 10**9, 20 * 10**9]  # approximate; a larger file gets a package of its own
+TRANSFER_LIMIT = 49 * 10**9  # SwissTransfer takes 50 GB at a time for free: stay just below
 IN_MEMORY = 64 * 1024**2     # files up to this size are read whole before packing
 ALREADY_COMPRESSED = {"photos", "videos", "audio", "archives"}
 FAT32_FILE = 4 * 1024**3 - 64 * 1024**2  # largest single file that still fits in a zip on FAT32
@@ -25,6 +26,7 @@ FAT32_FILE = 4 * 1024**3 - 64 * 1024**2  # largest single file that still fits i
 IMPORTANCE = ["documents", "sensitive", "photos", "projects", "mail", "app_data", "audio", "other",
               "archives", "videos"]
 PACKAGE_NAME = re.compile(r"(?:Package|Pacchetto) (\d+)\b.*\.zip$", re.I)
+PACKAGE_FOLDER = re.compile(r"(?:Package|Pacchetto) \d+$", re.I)
 MANIFEST = "manifest.json"
 PARTIAL = ".partial"
 
@@ -121,6 +123,10 @@ def copy_entries(entries, target, on_progress=lambda done, total: None):
 
 # ------------------------------------------------------------------ packing
 
+def package_name(number):
+    return "%s %02d" % (t("package"), number)
+
+
 def new_password():
     alphabet = "abcdefghjkmnpqrstuvwxyz23456789"  # no characters that look alike
     return "-".join("".join(secrets.choice(alphabet) for _ in range(5)) for _ in range(4))
@@ -172,18 +178,60 @@ def find_duplicates(entries):
             seen.setdefault(digest.digest(), entry)
 
 
+class SoftStop:
+    """The first Ctrl+C lets the current package be completed; the second one stops at once."""
+
+    def __init__(self):
+        self.asked, self.before = False, None
+
+    def _pressed(self, *_):
+        if self.asked:
+            raise KeyboardInterrupt
+        self.asked = True
+
+    def __enter__(self):
+        self.before = signal.signal(signal.SIGINT, self._pressed)
+        return self
+
+    def __exit__(self, *_):
+        signal.signal(signal.SIGINT, self.before)
+
+    def ask(self, question, *arguments):
+        """While a question is on the screen Ctrl+C works as usual."""
+        signal.signal(signal.SIGINT, self.before)
+        try:
+            return question(*arguments)
+        finally:
+            signal.signal(signal.SIGINT, self._pressed)
+
+
+def split_transfers(sizes):
+    """Group package numbers into uploads that fit the limit: {number: size} to lists of numbers."""
+    groups, room = [], 0
+    for number, size in sorted(sizes.items()):
+        if not groups or size > room:
+            groups.append([])
+            room = TRANSFER_LIMIT
+        groups[-1].append(number)
+        room -= size
+    return groups
+
+
 class PackResult:
     def __init__(self):
         self.packages, self.left_out, self.interrupted = 0, 0, False
 
 
 def pack_entries(entries, folder, password, wait_for_space, on_progress=lambda number, done, total: None,
-                 limit=None, max_file=None, strong=False):
-    """Write independent zips of about PACKAGE_SIZE, so a failed upload repeats only one.
+                 limit=None, max_file=None, strong=False, size=PACKAGE_SIZES[0], page=None):
+    """Write independent zips of about `size` bytes, each with one folder inside.
+
+    page(number, entries) returns the (name, HTML) that describes a package; it is stored
+    last, so its presence also shows that a package was opened completely.
 
     With a limit in bytes, exact copies are stored once and entries that do not fit are
-    left out, in the order given. strong takes about four times
-    longer on documents, for smaller zips.
+    left out, in the order given. strong takes about four times longer on documents,
+    for smaller zips.
     wait_for_space(bytes) is called when the disk is full; it returns False to stop.
     max_file is the largest file the destination accepts (FAT32), or None.
     """
@@ -200,53 +248,64 @@ def pack_entries(entries, folder, password, wait_for_space, on_progress=lambda n
 
     def finish():
         nonlocal archive, sent
+        here = list({id(entry): entry for entry in packed}.values())
+        for entry in here:
+            entry.status = COPIED
+            entry.packages = [(entry.packages or [result.packages + 1])[0], result.packages + 1]
+        if page:
+            name, text = page(result.packages + 1, here)
+            archive.writestr("%s/%s" % (package_name(result.packages + 1), name), text.encode("utf-8", "replace"),
+                             pyzipper.ZIP_DEFLATED)
         archive.close()
         archive = None
         sent += os.path.getsize(long(path + PARTIAL))
         os.replace(long(path + PARTIAL), long(path))
         result.packages += 1
-        for entry in packed:
-            entry.status = COPIED
-            entry.packages = [(entry.packages or [result.packages])[0], result.packages]
         packed.clear()
 
+    stop = SoftStop()
     try:
-        for entry in entries:
-            before, inside = done, 0
-            moved(0)
-            done += entry.size
-            if entry.same_as:
-                continue
-            used = sent + (archive.fp.tell() if archive else 0)
-            if limit is not None and used + entry.size > limit:
-                result.left_out += 1
-                continue
-            for src, name, size in _files_of(entry):
-                if max_file is not None and size > max_file:
-                    log_error(src, "FAT32: > 4 GB")
-                    failed.add(id(entry))
+        with stop:
+            for entry in entries:
+                if stop.asked:
+                    result.interrupted = True
+                    break
+                before, inside = done, 0
+                moved(0)
+                done += entry.size
+                if entry.same_as:
                     continue
-                if archive and archive.fp.tell() + size > PACKAGE_SIZE:
-                    finish()
-                if archive is None:
-                    needed = max(size, min(PACKAGE_SIZE, total - done + entry.size)) + RESERVE
-                    while free_space(folder) < needed:
-                        if not wait_for_space(needed):
-                            result.interrupted = True
-                            return result
-                    path = os.path.join(folder, "%s %02d.zip" % (t("package"), result.packages + 1))
-                    archive = create_zip(path + PARTIAL, password)
-                try:
-                    add_file(archive, src, name, entry.category not in ALREADY_COMPRESSED, strong, moved)
-                    packed.append(entry)
-                except OSError as e:
-                    if not os.path.isdir(folder):
-                        raise TargetLost(folder) from e
-                    log_error(src, e)
-                    failed.add(id(entry))
-        if archive:
-            finish()
-        return result
+                used = sent + (archive.fp.tell() if archive else 0)
+                if limit is not None and used + entry.size > limit:
+                    result.left_out += 1
+                    continue
+                for src, name, length in _files_of(entry):
+                    if max_file is not None and length > max_file:
+                        log_error(src, "FAT32: > 4 GB")
+                        failed.add(id(entry))
+                        continue
+                    if archive and archive.fp.tell() + length > size:
+                        finish()
+                    if archive is None:
+                        needed = max(length, min(size, total - done + entry.size)) + RESERVE
+                        while free_space(folder) < needed:
+                            if not stop.ask(wait_for_space, needed):
+                                result.interrupted = True
+                                return result
+                        path = os.path.join(folder, package_name(result.packages + 1) + ".zip")
+                        archive = create_zip(path + PARTIAL, password)
+                    try:
+                        add_file(archive, src, os.path.join(package_name(result.packages + 1), name),
+                                 entry.category not in ALREADY_COMPRESSED, strong, moved)
+                        packed.append(entry)
+                    except OSError as e:
+                        if not os.path.isdir(folder):
+                            raise TargetLost(folder) from e
+                        log_error(src, e)
+                        failed.add(id(entry))
+            if archive:
+                finish()
+            return result
     except KeyboardInterrupt:
         result.interrupted = True
         return result
@@ -267,7 +326,7 @@ def pack_entries(entries, folder, password, wait_for_space, on_progress=lambda n
 
 def pack_catalog(folder, password, number, write_report):
     """Write package 00: first as a safety net, then again when every outcome is known."""
-    path, tmp = os.path.join(folder, "%s 00.zip" % t("package")), tempfile.mkdtemp(prefix="yna_")
+    path, tmp = os.path.join(folder, package_name(0) + ".zip"), tempfile.mkdtemp(prefix="yna_")
     try:
         write_report(tmp)
         write_text(os.path.join(tmp, MANIFEST), json.dumps(
@@ -309,6 +368,22 @@ def find_packages(folder):
         if match:
             found.setdefault(int(match.group(1)), os.path.join(folder, name))
     return found
+
+
+def open_folder(target, number):
+    """The folder of an opened package, in either language, or None."""
+    return next((path for path in (os.path.join(target, "%s %02d" % (name, number)) for name in STRINGS["package"])
+                 if os.path.isdir(long(path))), None)
+
+
+def page_of(folder):
+    return os.path.join(folder, os.path.basename(folder).upper() + ".html")
+
+
+def is_open(target, number):
+    """Whether a package was already opened to the end: its page is the last thing written."""
+    folder = open_folder(target, number)
+    return bool(folder) and os.path.isfile(long(page_of(folder)))
 
 
 def numbers_text(numbers):

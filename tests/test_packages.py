@@ -1,11 +1,13 @@
 import collections
 import os
+import signal
 import unittest
 from unittest import mock
 
-from tests.support import DriveTest, bad_sector, fingerprints, recovered
+from tests.support import DriveTest, bad_sector, fingerprints, page, recovered
 from yna_scrubber import packages
 from yna_scrubber.paths import errors
+from yna_scrubber.report import package_page
 from yna_scrubber.scanner import COPIED, FAILED, Scanner
 
 Usage = collections.namedtuple("Usage", "total used free")
@@ -36,8 +38,9 @@ class PackageTest(DriveTest):
 
     def pack(self, name, password="right", size=3000, wait=lambda needed: False):
         scanner, folder = Scanner(self.ssd).run(), self.folder(name)
-        with mock.patch.object(packages, "PACKAGE_SIZE", size):
-            number = packages.pack_entries(scanner.entries, folder, password, wait).packages
+        number = packages.pack_entries(
+            scanner.entries, folder, password, wait, size=size,
+            page=lambda n, entries: package_page(scanner, n, entries)).packages
         packages.pack_catalog(folder, password, number, lambda tmp: open(
             os.path.join(tmp, "CATALOG.html"), "w").close())
         return scanner, folder, number
@@ -49,7 +52,7 @@ class PackageTest(DriveTest):
         for entry in scanner.entries:  # the catalogue must name the right package
             first, last = entry.packages
             where = [n for n, path in packages.find_packages(folder).items() if n and any(
-                name.startswith(entry.target.replace("\\", "/")) for name in names_in(path))]
+                name.split("/", 1)[1].startswith(entry.target.replace("\\", "/")) for name in names_in(path))]
             self.assertEqual((min(where), max(where)), (first, last), entry.rel)
         found, target = packages.find_packages(folder), self.folder("round_open")
         manifest, missing, damaged = packages.open_packages(found, "right", target)
@@ -67,9 +70,55 @@ class PackageTest(DriveTest):
         scanner, folder, number = self.pack("single")
         target = self.folder("single_open")
         for n, path in packages.find_packages(folder).items():  # download, open, delete, next
+            self.assertFalse(packages.is_open(target, n))
             packages.open_packages({n: path}, "right", target)
             os.remove(path)
+            self.assertEqual(packages.is_open(target, n), n > 0)
         self.assertEqual(recovered(target), expected(scanner))
+
+    def test_every_package_describes_itself(self):
+        scanner, folder, number = self.pack("pages")
+        target, seen = self.folder("pages_open"), []
+        for n, path in packages.find_packages(folder).items():
+            with packages.pyzipper.AESZipFile(path) as archive:
+                self.assertTrue(all(i.flag_bits & 1 for i in archive.infolist()), "something is not encrypted")
+            if not n:
+                continue
+            alone = os.path.join(target, str(n))  # opened with no other package around
+            packages.open_packages({n: path}, "right", alone)
+            part = packages.open_folder(alone, n)
+            self.assertEqual(names_in(path)[-1], "Package %02d/PACKAGE %02d.html" % (n, n))
+            _, data = page(part, os.path.basename(packages.page_of(part)))
+            self.assertEqual(data["part"], n)
+            for row in data["files"]:
+                self.assertEqual(row[4], COPIED)
+                inside = os.path.join(part, "files", data["categories"][row[0]], row[1])
+                self.assertTrue(os.path.exists("\\\\?\\" + os.path.normpath(inside)), inside)
+                seen.append(row[1])
+        self.assertEqual(set(seen), {e.rel.replace("\\", "/") for e in scanner.entries})
+
+    def test_stopping_keeps_the_current_package(self):
+        scanner, folder = Scanner(self.ssd).run(), self.folder("stop")
+        pressed = []
+
+        def press(number, done, total):
+            if number == 3 and not pressed:
+                pressed.append(done)
+                signal.raise_signal(signal.SIGINT)
+        before = signal.getsignal(signal.SIGINT)
+        result = packages.pack_entries(scanner.entries, folder, "right", lambda n: False, press, size=3000)
+        self.assertTrue(result.interrupted)
+        self.assertEqual(result.packages, 3)
+        self.assertEqual(sorted(os.listdir(folder)), ["Package 01.zip", "Package 02.zip", "Package 03.zip"])
+        self.assertEqual(packages.verify_packages(folder, "right"), [])
+        self.assertEqual({e.status for e in scanner.entries}, {COPIED, "n"})
+        self.assertIs(signal.getsignal(signal.SIGINT), before)
+
+    def test_transfers_fit_the_limit(self):
+        gb = 10**9
+        self.assertEqual(packages.split_transfers({n: 20 * gb for n in range(1, 5)}), [[1, 2], [3, 4]])
+        self.assertEqual(packages.split_transfers({0: gb, 1: 60 * gb, 2: gb}), [[0], [1], [2]])
+        self.assertEqual(packages.split_transfers({0: 1, 1: 5 * gb}), [[0, 1]])
 
     def test_missing_and_damaged(self):
         _, folder, _ = self.pack("damaged")

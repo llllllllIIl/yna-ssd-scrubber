@@ -13,7 +13,8 @@ from datetime import datetime
 
 from . import places
 from .i18n import STRINGS, t
-from .paths import below, log_error, long, read_file, walk_files, write_text
+from .packages import PACKAGE_FOLDER
+from .paths import below, list_dir, log_error, long, read_file, walk_files, write_text
 from .report import render_page
 from .scanner import CATEGORY_OF
 
@@ -195,12 +196,13 @@ def clean_text(text):
 
 def find_photos(folder):
     """[(path, stat)] of the photos in a folder, or only its photo category after a recovery."""
-    for name in STRINGS["cat_photos"]:
-        if os.path.isdir(long(os.path.join(folder, "files", name))):
-            folder = os.path.join(folder, "files", name)
-            break
-    return [(path, st) for path, st in walk_files(folder)
-            if CATEGORY_OF.get(os.path.splitext(path)[1].lower()) == "photos"] if os.path.isdir(long(folder)) else []
+    if not os.path.isdir(long(folder)):
+        return []
+    parts = [folder] + [path for name, path, _, is_folder in list_dir(folder) if is_folder and PACKAGE_FOLDER.match(name)]
+    recovered = [path for path in (os.path.join(part, "files", name) for part in parts for name in STRINGS["cat_photos"])
+                 if os.path.isdir(long(path))]
+    return [(path, st) for place in recovered or [folder] for path, st in walk_files(place)
+            if CATEGORY_OF.get(os.path.splitext(path)[1].lower()) == "photos"]
 
 
 async def _describe(number, path, name, st):
@@ -282,7 +284,8 @@ def write_page(folder, rows):
                                 region=places.in_language(row["place"]["region"]))
         shown.append(row)
     path = os.path.join(folder, t("file_photos"))
+    pages = [t("file_catalog"), os.path.basename(folder).upper() + ".html"]  # the catalogue, or the page of a package
     write_text(path, render_page("photos.html", t("p_photos"), {
-        "photos": shown, "has_catalog": os.path.isfile(long(os.path.join(folder, t("file_catalog")))),
+        "photos": shown, "back": next((page for page in pages if os.path.isfile(long(os.path.join(folder, page)))), ""),
         "dots": places.dots([(row["lat"], row["lon"]) for row in rows if row["lat"] is not None])}))
     return path

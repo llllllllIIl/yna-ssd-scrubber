@@ -40,7 +40,8 @@ const fill = (text, ...values) => values.reduce((s, v) => s.replace('%s', () => 
 const num = n => n.toLocaleString(D.locale);
 const date = s => s > 0 ? new Date(s * 1000).toLocaleDateString(D.locale) : '';
 const size = n => { const u = ['B', 'KB', 'MB', 'GB', 'TB']; let i = 0; while (n >= 1024 && i < 4) { n /= 1024; i++; } return n.toLocaleString(D.locale, {maximumFractionDigits: i ? 1 : 0}) + ' ' + u[i]; };
-const packs = f => f[8] ? fill(T.in_package, f[8].filter((n, i, a) => !i || n !== a[0]).map(n => String(n).padStart(2, '0')).join('-')) : '';
+const two = n => String(n).padStart(2, '0');
+const packs = f => f[8] && !D.part ? fill(T.in_package, f[8].filter((n, i, a) => !i || n !== a[0]).map(two).join('-')) : '';
 const STATUS = {c: T.copied, n: T.not_copied, o: T.cloud, e: T.failed};
 const VIEWABLE = /\.(jpe?g|jpe|jfif|png|gif|bmp|webp|avif|svg)$/i;
 const isWeb = u => /^https?:\/\//i.test(u);
@@ -48,7 +49,7 @@ const nameOf = f => f[1].slice(f[1].lastIndexOf('/') + 1);
 const folderOf = f => f[1].slice(0, Math.max(0, f[1].lastIndexOf('/')));
 
 function address(f) {
-  if (f[4] === 'c') return (f[7] ? f[7].split('/') : ['files', D.categories[f[0]], ...f[1].split('/')]).map(encodeURIComponent).join('/');
+  if (f[4] === 'c') return [...(f[8] && !D.part ? [T.package + ' ' + two(f[8][0])] : []), ...(f[7] ? f[7].split('/') : ['files', D.categories[f[0]], ...f[1].split('/')])].map(encodeURIComponent).join('/');
   if (f[4] !== 'n') return null;
   const path = f[6] || D.root.replace(/\/$/, '') + '/' + f[1];
   return 'file:///' + path.split('/').map((x, i) => i ? encodeURIComponent(x) : x).join('/');
@@ -65,7 +66,7 @@ function shot(f) {
   } else frame.textContent = ext;
   const e = $(url ? 'a' : 'div', {className: 'shot', title: f[1]}, frame, $('div', {className: 'name', textContent: nameOf(f)}),
     $('div', {className: 'under', textContent: 'oe'.includes(f[4]) ? STATUS[f[4]] : date(f[3]) + '  ' + size(f[2])}),
-    ...(f[8] ? [$('div', {className: 'under', textContent: packs(f)})] : []));
+    ...(packs(f) ? [$('div', {className: 'under', textContent: packs(f)})] : []));
   if (url) { e.href = url; e.target = '_blank'; }
   return e;
 }
@@ -104,15 +105,15 @@ const B = D.browsers;
 
 // What each package holds, to download only the useful ones.
 const inside = new Map();
-D.files.forEach(f => { if (f[8] && !f[7]) for (let n = f[8][0]; n <= f[8][1]; n++) {
+if (!D.part) D.files.forEach(f => { if (f[8] && !f[7]) for (let n = f[8][0]; n <= f[8][1]; n++) {
   const p = inside.get(n) || {n, kinds: new Map(), size: 0, from: Infinity, to: 0};
   p.kinds.set(f[0], (p.kinds.get(f[0]) || 0) + 1); p.size += f[2] / (f[8][1] - f[8][0] + 1);
   if (f[3] > 0) { p.from = Math.min(p.from, f[3]); p.to = Math.max(p.to, f[3]); }
   inside.set(n, p);
 } });
 if (inside.size) sections.unshift({name: T.packages, notice: T.packages_note, rows: [...inside.values()].sort((a, b) => a.n - b.n), per: 200,
-  text: p => String(p.n).padStart(2, '0') + ' ' + [...p.kinds.keys()].map(k => D.categories[k]).join(' '), show: r => table([
-    {title: T.package, value: p => String(p.n).padStart(2, '0')},
+  text: p => two(p.n) + ' ' + [...p.kinds.keys()].map(k => D.categories[k]).join(' '), show: r => table([
+    {title: T.package, value: p => link(encodeURIComponent(T.package + ' ' + two(p.n)) + '/' + encodeURIComponent((T.package + ' ' + two(p.n)).toUpperCase()) + '.html', two(p.n))},
     {title: T.holds, value: p => [...p.kinds].sort((a, b) => b[1] - a[1]).map(([k, n]) => D.categories[k] + ' ' + num(n)).join(', ')},
     {title: T.date, whole: 1, value: p => p.to ? [...new Set([date(p.from), date(p.to)])].join(' - ') : ''}, {title: T.size, num: 1, value: p => size(p.size)}], r)});
 
@@ -159,7 +160,7 @@ sections.forEach(s => {
 });
 const facts = [[T.drive, [D.root, D.windows].filter(Boolean).join('  ')], [T.users, D.users.join(', ')],
   [T.content, num(D.files.length) + ' ' + T.items + ', ' + size(D.files.reduce((a, f) => a + f[2], 0))], [T.created, D.created],
-  [T.problems, D.errors ? fill(T.see_log, num(D.errors), D.log) : ''], ['', $('a', {href: D.programs, textContent: T.to_programs})]];
+  [T.problems, D.errors ? fill(T.see_log, num(D.errors), D.log) : ''], ['', D.part ? $('a', {href: '../' + D.catalog, textContent: T.to_catalog}) : $('a', {href: D.programs, textContent: T.to_programs})]];
 document.getElementById('facts').append(...facts.filter(f => f[1]).flatMap(([k, v]) => [$('dt', {}, k), $('dd', {}, v)]));
 if (sections.length) open(sections[inside.size ? 1 : 0]);
 else main.append($('p', {className: 'empty', textContent: T.empty}));

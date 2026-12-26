@@ -12,7 +12,7 @@ from .browsers import BrowserData, sticky_notes
 from .i18n import LANGUAGES, STRINGS, language, set_language, t, windows_language
 from .paths import enable_backup_privilege, errors, human, long, write_text
 from .programs import list_programs
-from .report import write_report
+from .report import package_page, write_report
 from .scanner import CATEGORIES, COPIED, NEW, Scanner
 
 FOLDER = "YNA-SSD-Scrubber"
@@ -144,6 +144,17 @@ def ask_limit(size):
     return limit, ui.menu(t("speed"), [t("speed_fast"), t("speed_small")], "1") == 2
 
 
+def ask_size(total, fat32):
+    """Return the approximate size in bytes of each package."""
+    names = [t("size_small"), t("size_medium"), t("size_large")]
+    size = packages.PACKAGE_SIZES[ui.menu(t("ask_size"), names, "2") - 1]
+    if fat32 and size > packages.FAT32_FILE:
+        ui.warn(t("size_fat32"))
+        size = packages.FAT32_FILE
+    ui.line(t("size_count", max(1, -(-total // size))))
+    return size
+
+
 # ------------------------------------------------------------------ recover
 
 def recover():
@@ -182,10 +193,12 @@ def recover():
     def report(folder):
         write_report(folder, scanner, browsers, notes, programs)
 
-    print()
+    def page(number, group):
+        return package_page(scanner, number, group)
+
     try:
         if online:
-            send(entries, target, report, limit, strong)
+            send(entries, target, report, page, limit, strong)
         else:
             copy(entries, target, report)
     except packages.TargetLost as e:
@@ -197,6 +210,7 @@ def recover():
 
 
 def copy(entries, target, report):
+    print()
     report(target)  # the catalogue exists even if the copy is interrupted
     if entries:
         ui.step(t("copying"))
@@ -217,7 +231,10 @@ def copy(entries, target, report):
     show(os.path.join(target, t("file_catalog")))
 
 
-def send(entries, target, report, limit, strong):
+def send(entries, target, report, page, limit, strong):
+    fat32 = any(d["letter"] == target[:2].upper() and d["fs"] == "FAT32" for d in drives.partitions())
+    size = ask_size(min(sum(e.size for e in entries), limit or 10**18), fat32)
+    print()
     folder, n = os.path.join(target, t("to_send")), 2
     while os.path.exists(folder):
         folder, n = os.path.join(target, "%s %d" % (t("to_send"), n)), n + 1
@@ -236,13 +253,13 @@ def send(entries, target, report, limit, strong):
         return ui.ask(t("space_ask")).lower() not in ("f", "s")
 
     ui.step(t("packing"))
+    ui.line(t("finishing"))
     packages.pack_catalog(folder, password, 0, report)  # a safety net if the PC is switched off
-    fat32 = any(d["letter"] == target[:2].upper() and d["fs"] == "FAT32" for d in drives.partitions())
     result = packages.pack_entries(
         entries, folder, password, wait_for_space,
         lambda i, done, total: progress.update(t("packing_part", i, human(done), human(total)), done / total),
         limit=limit and int(limit * 0.99),  # the rest is for the catalogue
-        max_file=packages.FAT32_FILE if fat32 else None, strong=strong)
+        max_file=packages.FAT32_FILE if fat32 else None, strong=strong, size=size, page=page)
     progress.clear()
     if result.interrupted:
         ui.warn(t("interrupted_pack"))
@@ -250,8 +267,8 @@ def send(entries, target, report, limit, strong):
         ui.warn(t("left_out", result.left_out))
     packages.pack_catalog(folder, password, result.packages, report)
 
-    sizes = [os.path.getsize(os.path.join(folder, name)) for name in packages.ready_packages(folder)]
-    ui.good(t("done_pack", len(sizes), human(sum(sizes)), folder))
+    sizes = {number: os.path.getsize(path) for number, path in packages.find_packages(folder).items()}
+    ui.good(t("done_pack", len(sizes), human(sum(sizes.values())), folder))
     print("\n    PASSWORD  " + ui.paint(ui.INVERSE, " %s " % password))
     ui.line(t("send_password"))
     if ui.ask(t("ask_verify")).lower() != "n":
@@ -266,9 +283,10 @@ def send(entries, target, report, limit, strong):
             ui.good(t("verified"))
     print()
     ui.line(t("send_how"))
-    transfers = -(-sum(sizes) // packages.TRANSFER_LIMIT)
-    if transfers > 1:
-        ui.line(t("send_many", transfers))
+    transfers = packages.split_transfers(sizes)
+    for number, group in enumerate(transfers, 1):
+        if len(transfers) > 1:
+            ui.line(t("transfer", number, packages.numbers_text(group)))
     if ui.ask(t("open_site")).lower() != "n":
         show(folder)
         show(UPLOAD_SITE % language())
@@ -302,32 +320,49 @@ def open_received():
         except packages.Damaged as e:
             raise Stop(t("damaged", e)) from e
     target = os.path.abspath(ui.ask(t("ask_open_to"), os.path.join(folder, FOLDER)))
+    delete = ui.ask(t("ask_delete_each")).lower() in ("s", "y")
     ui.step(t("opening"))
-    progress = ui.Progress()
-    try:
-        _, missing, damaged = packages.open_packages(
-            found, password, target, lambda n: progress.update("%s %02d" % (t("package"), n), n / (max(found) or 1)))
-    except packages.NoSpace as e:
-        raise Stop(t("no_space_open", e)) from e
+    progress, opened, before, damaged, missing, waiting = ui.Progress(), [], [], [], [], []
+    for index, (number, path) in enumerate(sorted(found.items())):
+        progress.update("%s %02d" % (t("package"), number), index / len(found))
+        if number and packages.is_open(target, number):
+            before.append(number)
+        else:
+            try:
+                manifest, absent, broken = packages.open_packages({number: path}, password, target)
+            except packages.NoSpace:
+                waiting = [n for n in sorted(found) if n >= number]
+                break
+            if broken:
+                damaged.append(number)
+                continue
+            opened.append(number)
+            if manifest:
+                missing = [n for n in absent if n not in found and not packages.is_open(target, n)]
+        if delete:
+            os.remove(long(path))
     progress.clear()
     # Packages can arrive a few at a time: an earlier run may already have opened the catalogue.
     catalog = next((name for name in STRINGS["file_catalog"] if os.path.isfile(long(os.path.join(target, name)))), None)
     if catalog is None:
         ui.warn(t("no_catalog"))
-    for key, numbers in (("missing", missing), ("broken", damaged)):
+    for key, numbers in (("already_open", before), ("missing", missing), ("broken", damaged), ("waiting", waiting)):
         if numbers:
             ui.warn(t(key, packages.numbers_text(numbers)))
     ui.good(t("done_open", target))
-    opened = [path for number, path in found.items() if number not in damaged]
-    if opened and ui.ask(t("ask_delete_opened", len(opened))).lower() in ("s", "y"):
-        for path in opened:
-            os.remove(long(path))
-    show(os.path.join(target, catalog) if catalog else target)
-    if photos.find_photos(target) and ui.ask(t("ask_photos_now")).lower() != "n":
-        photo_report(target)
+    ui.line(t("opened_note"))
+    parts = [path for path in (packages.open_folder(target, number) for number in opened if number) if path]
+    if len(parts) == 1:
+        show(packages.page_of(parts[0]))
+    else:
+        show(os.path.join(target, catalog) if catalog else target)
+    with_photos = [path for path in parts or [target] if photos.find_photos(path)]
+    if with_photos and ui.ask(t("ask_photos_now")).lower() != "n":
+        for path in with_photos:
+            photo_report(path, len(with_photos) == 1)
 
 
-def photo_report(folder=None):
+def photo_report(folder=None, open_page=True):
     default = _first_folder(lambda f: os.path.isdir(os.path.join(f, FOLDER)))
     while True:
         folder = os.path.abspath(folder or ui.ask(t("ask_photo_folder"), os.path.join(default, FOLDER)))
@@ -351,7 +386,8 @@ def photo_report(folder=None):
     page = photos.write_page(folder, rows)
     ui.good(t("photo_done", len(rows), sum(bool(r["place"]) for r in rows), sum(bool(r["text"]) for r in rows)))
     ui.good(page)
-    show(page)
+    if open_page:
+        show(page)
 
 
 # ------------------------------------------------------------------ start

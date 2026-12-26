@@ -89,9 +89,14 @@ def fingerprints(folder):
 
 
 def recovered(folder):
-    """Fingerprints of the recovered files, without the 'files/<category>' prefix."""
-    return {name.split(os.sep, 2)[2]: value for name, value in fingerprints(folder).items()
-            if name.startswith("files" + os.sep)}
+    """Fingerprints of the recovered files, without the '[package/]files/<category>' prefix."""
+    found = {}
+    for name, value in fingerprints(folder).items():
+        match = re.match(r"(?:(?:Package|Pacchetto) \d+\\)?files\\[^\\]+\\(.+)", name)
+        if match:
+            assert match.group(1) not in found, "recovered twice: " + name
+            found[match.group(1)] = value
+    return found
 
 
 def page(folder, name):

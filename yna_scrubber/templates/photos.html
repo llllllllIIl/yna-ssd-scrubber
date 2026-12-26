@@ -58,7 +58,7 @@ const located = D.photos.filter(p => p.lat !== null), counts = new Map();
 D.photos.forEach(p => { if (p.key) counts.set(p.key, (counts.get(p.key) || 0) + 1); });
 const facts = [[T.photos_count, num(D.photos.length)], [T.with_place, num(D.photos.filter(p => p.place).length)],
   [T.with_text, num(D.photos.filter(p => p.text).length)], [T.created, D.created],
-  ['', D.has_catalog ? $('a', {href: D.catalog, textContent: T.to_catalog}) : '']];
+  ['', D.back ? $('a', {href: encodeURIComponent(D.back), textContent: D.back === D.catalog ? T.to_catalog : T.to_package}) : '']];
 at('facts').append(...facts.filter(f => f[1]).flatMap(([k, v]) => [$('dt', {}, k), $('dd', {}, v)]));
 at('credit').textContent = located.length ? T.credit : '';
 
