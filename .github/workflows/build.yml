@@ -26,22 +26,27 @@ jobs:
       - name: Test the source
         run: python -m unittest discover -v
       - name: Build the executable
+        if: ${{ !cancelled() }}
         shell: cmd
         run: call build.bat
       - name: Test the executable
+        if: ${{ !cancelled() }}
         run: python -m unittest -v tests.test_cli.ExecutableTest
         env:
           YNA_EXE: dist\YNA-SSD-Scrubber.exe
       - name: Test the folder version
+        if: ${{ !cancelled() }}
         run: python -m unittest -v tests.test_cli.ExecutableTest
         env:
           YNA_EXE: build\folder\YNA-SSD-Scrubber\YNA-SSD-Scrubber.exe
       - name: Recover a real two-partition disk with a protected profile
+        if: ${{ !cancelled() }}
         run: python -m unittest -v tests.test_real_disk
         env:
           YNA_DISK: "1"
           YNA_EXE: dist\YNA-SSD-Scrubber.exe
       - name: Scan with Microsoft Defender
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $defender = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"

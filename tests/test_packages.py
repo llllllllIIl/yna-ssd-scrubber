@@ -5,7 +5,7 @@ from unittest import mock
 
 from tests.support import DriveTest, fingerprints, hold_open, recovered
 from yna_scrubber import packages
-from yna_scrubber.paths import errors
+from yna_scrubber.paths import errors, open_read
 from yna_scrubber.scanner import COPIED, FAILED, Scanner
 
 Usage = collections.namedtuple("Usage", "total used free")
@@ -139,8 +139,11 @@ class PackageTest(DriveTest):
         self.assertIn("long.txt", names)
 
     def test_unreadable_file(self):
-        release = hold_open(os.path.join(self.ssd, r"Users\olduser\Music\song.mp3"))
+        song = os.path.join(self.ssd, r"Users\olduser\Music\song.mp3")
+        release = hold_open(song)
         try:
+            with self.assertRaises(PermissionError):
+                open_read(song)
             scanner, _, _ = self.pack("unreadable")
         finally:
             release()

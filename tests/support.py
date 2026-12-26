@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -67,10 +68,16 @@ def run(action, answers, letters=None):
 
 def hold_open(path):
     """Open a file so that nobody else can read it, like a damaged area of a disk."""
-    create = ctypes.windll.kernel32.CreateFileW
-    create.restype = ctypes.c_void_p
-    handle = ctypes.c_void_p(create(path, 0x80000000, 0, None, 3, 0, None))
-    return lambda: ctypes.windll.kernel32.CloseHandle(handle)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    kernel.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p,
+                                   ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    for _ in range(50):  # an antivirus may still be looking at a file just written
+        handle = kernel.CreateFileW(path, 0x80000000, 0, None, 3, 0, None)
+        if handle != ctypes.c_void_p(-1).value:
+            return lambda: kernel.CloseHandle(ctypes.c_void_p(handle))
+        time.sleep(0.1)
+    raise ctypes.WinError(ctypes.get_last_error())
 
 
 def fingerprints(folder):
